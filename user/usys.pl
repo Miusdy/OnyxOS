@@ -78,3 +78,5 @@ entry("kcheck");
 
 entry("profctl");
 entry("profdump");
+
+entry("rename");

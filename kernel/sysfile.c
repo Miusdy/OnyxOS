@@ -283,6 +283,136 @@ bad:
   return -1;
 }
 
+// Rename a regular file inside one file system.
+//
+// The two parent directories are locked in inum order so that two renames in
+// opposite directions cannot deadlock.  The new name is created before the
+// old one is removed, and nlink is bumped first: a crash in between leaves
+// two names for the same inode (a hard link, which is consistent), never a
+// file with no name at all.
+static int
+rename1(char *old, char *new, struct cred cred)
+{
+  struct inode *dp1, *dp2, *ip, *tgt;
+  char n1[DIRSIZ], n2[DIRSIZ];
+  struct dirent de;
+  uint off1 = 0, off2 = 0;
+  int r = -1;
+
+  if ((dp1 = nameiparent(old, n1, cred)) == 0)
+    return -1;
+  if ((dp2 = nameiparent(new, n2, cred)) == 0) {
+    iput(dp1);
+    return -1;
+  }
+
+  // Same directory: lock once.  Different directories: lock by inode number
+  // so that rename(a,b) and rename(b,a) take the same order.
+  if (dp1 == dp2) {
+    ilock(dp1);
+  } else if (dp1->inum < dp2->inum) {
+    ilock(dp1);
+    ilock(dp2);
+  } else {
+    ilock(dp2);
+    ilock(dp1);
+  }
+
+  if (namecmp(n1, ".") == 0 || namecmp(n1, "..") == 0 ||
+      namecmp(n2, ".") == 0 || namecmp(n2, "..") == 0)
+    goto out;
+  if (!perm_ok(dp1, cred, ACC_W) || !perm_ok(dp2, cred, ACC_W))
+    goto out;
+
+  if ((ip = dirlookup(dp1, n1, &off1)) == 0)
+    goto out;
+  ilock(ip);
+  if (ip->type != T_FILE || ip->nlink < 1) {
+    iunlockput(ip);
+    goto out;
+  }
+
+  if ((tgt = dirlookup(dp2, n2, &off2)) == ip) {
+    // Both names already refer to this inode; there is nothing to change.
+    iput(tgt);
+    iunlockput(ip);
+    r = 0;
+    goto out;
+  }
+  if (tgt != 0) {
+    ilock(tgt);
+    if (tgt->type != T_FILE) {
+      iunlockput(tgt);
+      iunlockput(ip);
+      goto out;
+    }
+  }
+
+  // New name first: until it exists, the old one must stay.
+  ip->nlink++;
+  iupdate(ip);
+
+  if (tgt != 0) {
+    // Overwrite the existing entry in place; the name is already right.
+    memset(&de, 0, sizeof(de));
+    de.inum = ip->inum;
+    strncpy(de.name, n2, DIRSIZ);
+    if (writei(dp2, 0, (uint64)&de, off2, sizeof(de)) != sizeof(de))
+      panic("rename: writei target");
+  } else if (dirlink(dp2, n2, ip->inum) < 0) {
+    ip->nlink--;
+    iupdate(ip);
+    iunlockput(ip);
+    goto out;
+  }
+
+  // Old name goes away; only now does nlink come back down.
+  memset(&de, 0, sizeof(de));
+  if (writei(dp1, 0, (uint64)&de, off1, sizeof(de)) != sizeof(de))
+    panic("rename: writei source");
+  ip->nlink--;
+  iupdate(ip);
+
+  if (tgt != 0) {
+    tgt->nlink--;
+    iupdate(tgt);
+    iunlockput(tgt); // last reference: itrunc runs inside this transaction
+  }
+  iunlockput(ip);
+  r = 0;
+
+out:
+  if (dp1 == dp2) {
+    iunlock(dp1);
+    iput(dp1);
+    iput(dp2);
+  } else {
+    iunlockput(dp1);
+    iunlockput(dp2);
+  }
+  return r;
+}
+
+// Rename old to new.  Regular files only: renaming a directory would have to
+// fix up ".." and refuse to create loops, which is a separate batch.
+uint64
+sys_rename(void)
+{
+  char old[MAXPATH], new[MAXPATH];
+  struct cred cred = mycred();
+
+  if (argstr(0, old, MAXPATH) < 0 || argstr(1, new, MAXPATH) < 0)
+    return -1;
+
+  begin_op();
+  if (rename1(old, new, cred) < 0) {
+    end_op();
+    return -1;
+  }
+  end_op();
+  return 0;
+}
+
 static struct inode *
 create(char *path, short type, short major, short minor, struct cred cred)
 {

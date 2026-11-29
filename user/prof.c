@@ -17,7 +17,7 @@
 #include "kernel/prof.h"
 #include "user/user.h"
 
-#define MAXREC 512
+#define MAXREC PROF_SLOTS
 #define TOPN   25
 
 static struct prof_rec recs[MAXREC];
@@ -55,14 +55,14 @@ load(void)
 }
 
 // Print the top `top` entries, optionally restricted to one pid.
-static void
+static int
 report(int pid, char *name, int top)
 {
   int i, n, j, best, shown = 0;
   int usr = 0, ker = 0, total = 0;
 
   if ((n = load()) < 0)
-    return;
+    return 1;
 
   for (i = 0; i < n; i++) {
     if (pid > 0 && recs[i].pid != pid)
@@ -96,6 +96,7 @@ report(int pid, char *name, int top)
   else if (name != 0)
     printf("hint: python3 tools/symbolize.py --user %s <address>\n",
            base(name));
+  return 0;
 }
 
 static int
@@ -167,8 +168,7 @@ main(int argc, char *argv[])
     } else if (argc != 2) {
       return usage();
     }
-    report(0, 0, top);
-    return 0;
+    return report(0, 0, top);
   }
   if (strcmp(argv[1], "run") == 0) {
     if (argc < 3)

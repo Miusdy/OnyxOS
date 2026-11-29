@@ -16,7 +16,7 @@
 static struct prof_rec table[PROF_SLOTS];
 static uchar used[PROF_SLOTS];
 static struct spinlock lock;
-static volatile int on;
+static int on;
 
 void
 prof_init(void)
@@ -31,7 +31,7 @@ prof_sample(uint64 pc, int pid, int mode)
 {
   uint64 h, i, n;
 
-  if (!on || pid <= 0)
+  if (!__atomic_load_n(&on, __ATOMIC_RELAXED) || pid <= 0)
     return;
 
   // Mix the low PC bits with the pid so that two processes running the same
@@ -40,6 +40,10 @@ prof_sample(uint64 pc, int pid, int mode)
   i = h & (PROF_SLOTS - 1);
 
   acquire(&lock);
+  if (!__atomic_load_n(&on, __ATOMIC_RELAXED)) {
+    release(&lock);
+    return;
+  }
   for (n = 0; n < PROF_SLOTS; n++) {
     uint64 k = (i + n) & (PROF_SLOTS - 1);
 
@@ -78,10 +82,10 @@ profctl(int op, int pid)
   acquire(&lock);
   switch (op) {
   case PROF_START:
-    on = 1;
+    __atomic_store_n(&on, 1, __ATOMIC_RELAXED);
     break;
   case PROF_STOP:
-    on = 0;
+    __atomic_store_n(&on, 0, __ATOMIC_RELAXED);
     break;
   case PROF_CLEAR:
     memset(table, 0, sizeof(table));

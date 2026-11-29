@@ -250,7 +250,7 @@ backtrace(void)
       printk("  bad frame pointer 0x%lx\n", fp);
       return;
     }
-    if (fp < lo || fp + 16 > hi) {
+    if (fp < lo + 16 || fp > hi) {
       printk("  truncated at 0x%lx\n", fp);
       break;
     }

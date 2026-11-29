@@ -107,6 +107,10 @@ static struct entry cmds[] = {
    "check the kernel's own invariants",
    "Root only.  Reports violations in the process table, VMAs, open files, "
    "inodes, bitmap, log and page allocator; --stats prints only counts.", 1},
+  {"system info", "prof", "start|stop|clear|dump|run cmd",
+   "sampling profiler: count interrupted PCs, symbolize them on the host",
+   "Root only.  One sample per 100 ms tick; hash collisions are merged.  "
+   "Use tools/symbolize.py on the addresses.", 1},
 
   {"self-checks", "cputest", "[ticks]",
    "cross-check CPU accounting against uptime()",
@@ -133,6 +137,10 @@ static struct entry cmds[] = {
    "check that the permission model refuses what it should",
    "Run as root.  Makes fixtures in /permtest-dir, then probes them from "
    "a child that has dropped to uid 1001.", 1},
+
+  {"self-checks", "proftest", "",
+   "sampling profiler self-check",
+   "Verifies the user/kernel split, stop semantics and clearing.", 1},
 
   {"self-checks", "fslimit", "[n]",
    "check the directory and capacity limits, and that they fail cleanly",

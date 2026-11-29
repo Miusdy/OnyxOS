@@ -408,3 +408,24 @@ sys_kcheck(void)
   argint(1, &max);
   return kcheck(p->pagetable, p->sz, buf, max);
 }
+
+uint64
+sys_profctl(void)
+{
+  int op, pid;
+
+  argint(0, &op);
+  argint(1, &pid);
+  return profctl(op, pid);
+}
+
+uint64
+sys_profdump(void)
+{
+  uint64 buf;
+  int max;
+
+  argaddr(0, &buf);
+  argint(1, &max);
+  return profdump(buf, max);
+}

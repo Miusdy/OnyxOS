@@ -226,12 +226,46 @@ klog_read(pagetable_t pagetable, uint64 psz, uint64 uva, int max, uint64 *seq,
   return n;
 }
 
+// Walk the saved-s0 chain and print return addresses.  panic() calls this
+// when the stack may already be damaged, so every frame is checked and a bad
+// chain stops the walk instead of faulting again.
+void
+backtrace(void)
+{
+  struct proc *p = myproc();
+  uint64 fp = r_fp(), lo, hi;
+  int i;
+
+  printk("backtrace:\n");
+  if (p == 0) {
+    printk("  no process context, fp 0x%lx\n", fp);
+    return;
+  }
+  lo = p->kstack;
+  hi = lo + PGSIZE;
+  for (i = 0; i < 32; i++) {
+    if (fp == 0)
+      break;
+    if (fp % 8 != 0) {
+      printk("  bad frame pointer 0x%lx\n", fp);
+      return;
+    }
+    if (fp < lo || fp + 16 > hi) {
+      printk("  truncated at 0x%lx\n", fp);
+      break;
+    }
+    printk("  pc 0x%lx sp 0x%lx\n", *(uint64 *)(fp - 8), fp);
+    fp = *(uint64 *)(fp - 16);
+  }
+}
+
 void
 panic(char *s)
 {
   panicking = 1;
   printk("panic: ");
   printk("%s\n", s);
+  backtrace();
   // Last chance to keep the syscall trail: only the current process, only
   // if it asked to be traced, and only reading the ring (no locks, no
   // allocation).  A partial dump is marked as such by trace_panic_dump().

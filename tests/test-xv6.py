@@ -329,7 +329,7 @@ def test_usertests(test=""):
 
 DEDICATED = ("cowtest", "kmemtest", "waitxtest", "cputest", "priotest",
              "idtest", "permtest", "privtest", "mmaptest", "mixstress", "sigtest",
-             "fslimit", "tracetest", "check")
+             "fslimit", "tracetest", "check", "proftest")
 
 
 def git_metadata(*command):

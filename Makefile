@@ -19,6 +19,7 @@ OBJS = \
   $K/trap.o \
   $K/trace.o \
   $K/check.o \
+  $K/prof.o \
   $K/syscall.o \
   $K/sysproc.o \
   $K/bio.o \
@@ -186,6 +187,8 @@ UPROGS=\
 	$U/_tracetest\
 	$U/_check\
 	$U/_agent\
+	$U/_prof\
+	$U/_proftest\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

@@ -50,7 +50,7 @@ OnyxOS/
 
 - `sh.c`：Shell，内建 `cd`、`jobs`、`fg PGID`、`bg PGID`、`exit`，支持前台/后台进程组。
 - OnyxOS 新增的命令与自检程序：见下方[常用命令](#常用命令)。
-- 镜像内置 **50** 个用户程序，完整清单见 `Makefile` 的 `UPROGS`。
+- 镜像内置 **52** 个用户程序，完整清单见 `Makefile` 的 `UPROGS`。
 
 ---
 
@@ -120,6 +120,8 @@ QEMU 默认参数为 `-m 128M -smp 3`，可用 `make qemu CPUS=1` 改变 hart �
 | `trace [-f] [-o file] [-e call,...] command` | 系统调用飞行记录：按 pid/ppid 打印参数、路径与返回值；`-p PID` 附着到已有进程 |
 | `tracetest` | 飞行记录器自检：失败调用、ppid、按 pid 附着、关闭、权限过滤、回绕、并发写者与 CLEAR |
 | `check [--stats]` | 内核不变式检查：进程表、VMA、fd、inode/目录、位图、日志头与页分配器；`--stats` 只打印计数 |
+| `prof run cmd` | 采样剖析：每 100 ms 采一个 PC，输出热点地址，配 `tools/symbolize.py` 还原 |
+| `proftest` | 采样剖析自检：用户/内核模式区分、停止后不再变化、清空生效 |
 
 ---
 
@@ -192,6 +194,7 @@ DevLink 说明：
 | 目录与容量边界 | `fsinfo()` 会计 + 边界断言 → `fslimit` |
 | 系统调用飞行记录与 panic 现场 | `tracectl()` / `traceread()` → `trace` / `tracetest` |
 | 内核不变式检查（诊断快照） | `kcheck()` → `check` |
+| 采样剖析（1 tick = 100 ms） | `profctl()` / `profdump()` → `prof` / `proftest` |
 | 宿主镜像工具与符号化 | `tools/onyxfs.py`（`ls`/`cat`/`stat`/`fsck`/`put`）、`tools/symbolize.py` → `tests/test-tools.py` |
 
 ### Shell 重定向与错误处理
@@ -235,6 +238,8 @@ DevLink 说明：
 | 49 | `SYS_tracectl` | `int tracectl(int op, int pid)` |
 | 50 | `SYS_traceread` | `int traceread(struct trace_entry *buf, int max, uint64 *lost)` |
 | 51 | `SYS_kcheck` | `int kcheck(char *buf, int max)` |
+| 52 | `SYS_profctl` | `int profctl(int op, int pid)` |
+| 53 | `SYS_profdump` | `int profdump(struct prof_rec *buf, int max)` |
 
 ### 虚拟内存映射用法
 
@@ -289,7 +294,7 @@ make test  # 顺序运行公共测试、Linux CI 对应的单核和三核客户�
 
 只需复测部分功能时，从仓库根目录运行 `make test-common`（宿主检查和单核镜像冒烟）、`make test-guest CPUS=3`（指定核数的客户机回归），或直接运行单项，例如 `python3 tests/test-shell.py --cpus 1`。完整运行 `make test` 已覆盖这些项目。
 
-- `dedicated` 集合：`cowtest`、`kmemtest`、`waitxtest`、`cputest`、`priotest`、`idtest`、`permtest`、`privtest`、`mmaptest`、`mixstress`、`sigtest`、`fslimit`、`tracetest`、`check`。
+- `dedicated` 集合：`cowtest`、`kmemtest`、`waitxtest`、`cputest`、`priotest`、`idtest`、`permtest`、`privtest`、`mmaptest`、`mixstress`、`sigtest`、`fslimit`、`tracetest`、`check`、`proftest`。
 - `test-xv6.py --check` 在每个专用用例成功后，于同一 QEMU 会话末尾执行 `testrun check --stats`，默认关闭。
 - 所有 QEMU 测试先认证为 root；每次运行都会重新生成 `fs.img`。
 - 每个专用测试默认超时 120 秒，完整 `usertests` 为 600 秒，可用 `--timeout` 调整。

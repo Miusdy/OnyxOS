@@ -261,3 +261,12 @@ void vmaclear(struct proc *);
 int vmaprefault(uint64, uint64, int);
 int uvmcopyrange(pagetable_t, pagetable_t, uint64, uint64);
 uint64 vmaheaplimit(struct proc *);
+
+// prof.c
+void            prof_init(void);
+void            prof_sample(uint64, int, int);
+int             profctl(int, int);
+int             profdump(uint64, int);
+
+// printk.c
+void            backtrace(void);

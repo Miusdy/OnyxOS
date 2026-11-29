@@ -53,3 +53,6 @@
 #define SYS_traceread 50
 
 #define SYS_kcheck 51
+
+#define SYS_profctl  52
+#define SYS_profdump 53

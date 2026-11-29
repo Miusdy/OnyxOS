@@ -243,7 +243,7 @@ dev-reload:
 
 # End-to-end DevLink test: boots its own `make dev' with a private socket.
 devlink-test: check-qemu-version $K/kernel fs.img
-	python3 test-devlink.py
+	python3 tests/test-devlink.py
 
 .gdbinit: .gdbinit.tmpl-riscv
 	sed "s/:1234/:$(GDBPORT)/" < $^ > $@
@@ -266,3 +266,24 @@ CLANG_FORMAT ?= clang-format
 .PHONY: fmt
 fmt:
 	$(CLANG_FORMAT) -i $(wildcard kernel/*.[ch] user/*.[ch] mkfs/*.c common/*.[ch])
+
+# Run the same suites as CI, serially because the guests share fs.img.
+PYTHON ?= python3
+.PHONY: test test-common test-guest
+test:
+	$(MAKE) test-common
+	$(MAKE) test-guest CPUS=1
+	$(MAKE) test-guest CPUS=3
+
+test-common: $K/kernel fs.img
+	$(PYTHON) tests/test-harness.py
+	$(PYTHON) tests/test-auth.py
+	$(PYTHON) tests/test-tools.py --qemu
+
+test-guest: $K/kernel fs.img
+	CPUS=$(CPUS) $(PYTHON) tests/test-stage3.py
+	CPUS=$(CPUS) $(PYTHON) tests/test-shell.py
+	CPUS=$(CPUS) $(PYTHON) tests/test-xv6.py dedicated
+	CPUS=$(CPUS) $(PYTHON) tests/test-devlink.py
+	CPUS=$(CPUS) $(PYTHON) tests/test-xv6.py usertests
+	CPUS=$(CPUS) $(PYTHON) tests/test-xv6.py crash

@@ -5,8 +5,8 @@ Uses only the standard library and the mkfs binary, so it runs on Linux, WSL2
 and macOS without QEMU.  Every image the tests read is built in a temporary
 directory by mkfs/mkfs.
 
-    python3 test-tools.py            # layout, fsck, ls/cat/stat, put, symbolize
-    python3 test-tools.py --qemu     # also boot one guest and cat a put file
+    python3 tests/test-tools.py            # layout, fsck, ls/cat/stat, put, symbolize
+    python3 tests/test-tools.py --qemu     # also boot one guest and cat a put file
 """
 
 import argparse
@@ -22,7 +22,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ROOT / "tools"
 MKFS = ROOT / "mkfs" / "mkfs"
 PREFIXES = ("riscv64-elf-", "riscv64-linux-gnu-", "riscv64-unknown-elf-",
@@ -535,7 +535,7 @@ class QemuSmoke(unittest.TestCase):
         image = ROOT / "fs.img"
         if not image.exists() or not (ROOT / "kernel" / "kernel").exists():
             self.skipTest("build kernel/kernel and fs.img first")
-        harness = load("harness", ROOT / "test-xv6.py")
+        harness = load("harness", Path(__file__).with_name("test-xv6.py"))
         harness.config.cpus = 1
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)
@@ -574,7 +574,7 @@ class CheckImageSmoke(unittest.TestCase):
 
     def assert_guest_check_fails(self, edit, allocate_block=False):
         layout = onyxfs.Layout(ROOT)
-        harness = load("harness", ROOT / "test-xv6.py")
+        harness = load("harness", Path(__file__).with_name("test-xv6.py"))
         harness.config.cpus = 1
         with tempfile.TemporaryDirectory() as directory:
             copy = Path(directory) / "fs.img"

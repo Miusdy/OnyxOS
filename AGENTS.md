@@ -50,19 +50,11 @@ make qemu
 
 需要冷构建时先运行 `make clean`；该操作会删除 `fs.img`，重建后镜像内的账户和文件恢复初始状态。
 
-代码变更提交前执行格式化和相关测试。完整验证链如下；与 Linux CI 对齐时，分别在 `CPUS=1` 和 `CPUS=3` 环境下运行：
+代码变更提交前执行格式化和相关测试。完整验证从仓库根目录运行，公共测试执行一次，客户机回归分别使用单核和三核。
 
 ```sh
-export CPUS=1                      # 再以 CPUS=3 重跑验证链
 make fmt
-python3 test-harness.py
-python3 test-auth.py
-make kernel/kernel fs.img
-python3 test-stage3.py
-python3 test-shell.py
-python3 test-xv6.py dedicated
-python3 test-xv6.py usertests
-python3 test-xv6.py crash
+make test
 ```
 
 格式化产生的必要变更应纳入提交；在干净提交上执行 `make fmt && git diff --exit-code` 应无差异。纯文档变更检查内容、链接与空白即可。

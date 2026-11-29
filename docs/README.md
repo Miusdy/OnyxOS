@@ -232,13 +232,13 @@ mixstress 每轮并发运行 6 个工作进程，各自反复 fork 子进程，�
 
 | 验证项 | 结果 |
 | --- | --- |
-| `python3 test-harness.py` | 19 项通过，含真实宿主进程的失败/挂起注入 |
-| `./test-xv6.py dedicated --cpus 1 --repeat 10` | 60/60 通过，无失败重试 |
-| `./test-xv6.py dedicated --cpus 3 --repeat 10` | 60/60 通过，无失败重试 |
-| `./test-xv6.py usertests --cpus 1` | 完整套件通过，347.225 秒 |
-| `./test-xv6.py usertests --cpus 3` | 完整套件通过，347.529 秒 |
-| `./test-xv6.py crash --cpus 1` | 日志、孤儿文件、孤儿目录恢复均通过 |
-| `./test-xv6.py crash --cpus 3` | 日志、孤儿文件、孤儿目录恢复均通过 |
+| `python3 tests/test-harness.py` | 19 项通过，含真实宿主进程的失败/挂起注入 |
+| `./tests/test-xv6.py dedicated --cpus 1 --repeat 10` | 60/60 通过，无失败重试 |
+| `./tests/test-xv6.py dedicated --cpus 3 --repeat 10` | 60/60 通过，无失败重试 |
+| `./tests/test-xv6.py usertests --cpus 1` | 完整套件通过，347.225 秒 |
+| `./tests/test-xv6.py usertests --cpus 3` | 完整套件通过，347.529 秒 |
+| `./tests/test-xv6.py crash --cpus 1` | 日志、孤儿文件、孤儿目录恢复均通过 |
+| `./tests/test-xv6.py crash --cpus 3` | 日志、孤儿文件、孤儿目录恢复均通过 |
 | 真实 QEMU 错误路径 | `testrun missingtest` 返回 127 被判失败；`testrun cat` 阻塞被判超时；两次退出后进程组均不存在 |
 | 构建与静态检查 | `-Wall -Werror` 构建、clang-format 21.1.8 全树检查、`git diff --check` 通过 |
 
@@ -278,18 +278,18 @@ Linux CI 已配置单核/三核矩阵、30 分钟任务超时和 always 上传�
 
 ```sh
 make kernel/kernel fs.img
-python3 test-harness.py
-python3 test-auth.py
-python3 test-xv6.py dedicated --cpus 1
-python3 test-xv6.py dedicated --cpus 3
-python3 test-xv6.py usertests --cpus 1
-python3 test-xv6.py usertests --cpus 3
-python3 test-xv6.py crash --cpus 1
-python3 test-xv6.py crash --cpus 3
-python3 test-xv6.py privtest --cpus 1 --repeat 10
-python3 test-xv6.py privtest --cpus 3 --repeat 10
-python3 test-stage3.py --cpus 1
-python3 test-stage3.py --cpus 3
+python3 tests/test-harness.py
+python3 tests/test-auth.py
+python3 tests/test-xv6.py dedicated --cpus 1
+python3 tests/test-xv6.py dedicated --cpus 3
+python3 tests/test-xv6.py usertests --cpus 1
+python3 tests/test-xv6.py usertests --cpus 3
+python3 tests/test-xv6.py crash --cpus 1
+python3 tests/test-xv6.py crash --cpus 3
+python3 tests/test-xv6.py privtest --cpus 1 --repeat 10
+python3 tests/test-xv6.py privtest --cpus 3 --repeat 10
+python3 tests/test-stage3.py --cpus 1
+python3 tests/test-stage3.py --cpus 3
 ```
 
 这些测试会重建 `fs.img`，有数据时先备份。同一 checkout 共享镜像，不得并发运行 QEMU 测试。串口日志、命令、CPU 配置、提交和工作区状态保存在 `test-results/`，该目录不进入版本控制。CI 在两个 CPU 配置中运行宿主测试、参考哈希、真实登录、专用集合、完整 usertests 和崩溃恢复，并上传日志。
@@ -378,18 +378,18 @@ int munmap(void *addr, uint64 length);
 `mmaptest` 已加入 `test-xv6.py dedicated`，现有 Linux CI 的单核/三核矩阵会自动执行。测试始终通过认证后的 root Shell 运行。
 
 ```sh
-python3.12 test-harness.py
-python3.12 test-auth.py
-python3.12 test-xv6.py mmaptest --cpus 1 --repeat 10
-python3.12 test-xv6.py mmaptest --cpus 3 --repeat 10
-python3.12 test-xv6.py dedicated --cpus 1
-python3.12 test-xv6.py dedicated --cpus 3
-python3.12 test-xv6.py usertests --cpus 1
-python3.12 test-xv6.py usertests --cpus 3
-python3.12 test-xv6.py crash --cpus 1
-python3.12 test-xv6.py crash --cpus 3
-CPUS=1 python3.12 test-stage3.py
-CPUS=3 python3.12 test-stage3.py
+python3.12 tests/test-harness.py
+python3.12 tests/test-auth.py
+python3.12 tests/test-xv6.py mmaptest --cpus 1 --repeat 10
+python3.12 tests/test-xv6.py mmaptest --cpus 3 --repeat 10
+python3.12 tests/test-xv6.py dedicated --cpus 1
+python3.12 tests/test-xv6.py dedicated --cpus 3
+python3.12 tests/test-xv6.py usertests --cpus 1
+python3.12 tests/test-xv6.py usertests --cpus 3
+python3.12 tests/test-xv6.py crash --cpus 1
+python3.12 tests/test-xv6.py crash --cpus 3
+CPUS=1 python3.12 tests/test-stage3.py
+CPUS=3 python3.12 tests/test-stage3.py
 ```
 
 专用用例覆盖：参数与溢出拒绝、映射表耗尽和拆分回滚、零填充与惰性分配、用户/内核 COW 写入、越界/解除后/只读页访问、偏移与 EOF、私有修改不写回、冷文件页作为同 inode I/O 和管道缓冲区、冷 wait 输出、文件拆分偏移及 120 轮文件引用回收、close/unlink 后访问、映射中的 exec 参数、exec/exit 回收、6 个并发进程的映射压力，以及 128 MiB 数据页需求下的 OOM 退出与恢复。
@@ -818,13 +818,13 @@ vm_rss(pagetable_t pagetable, uint64 sz)
 | --- | --- |
 | `make fmt && git diff --exit-code` | 无差异（本批不涉及 C 源文件） |
 | `make mkfs/mkfs kernel/kernel fs.img` | 通过，3200 块 / 47 元数据块 |
-| `python3 test-harness.py` | 21 项通过 |
-| `python3 test-auth.py` | 1 项通过 |
-| `python3 test-tools.py` | 33 项通过，约 6.2 秒 |
-| `python3 test-tools.py --qemu` | 34 项通过，约 7.3 秒（含一次客户机启动与 `cat` 回读） |
+| `python3 tests/test-harness.py` | 21 项通过 |
+| `python3 tests/test-auth.py` | 1 项通过 |
+| `python3 tests/test-tools.py` | 33 项通过，约 6.2 秒 |
+| `python3 tests/test-tools.py --qemu` | 34 项通过，约 7.3 秒（含一次客户机启动与 `cat` 回读） |
 | `python3 tools/onyxfs.py fsck fs.img` | 退出码 0，`clean` |
 | `python3 tools/symbolize.py --kernel 0x80000af2` | `panic at ./kernel/printk.c:231` |
-| `python3 test-shell.py --cpus 1` | syntax / memory / append / jobs 全部 PASS |
+| `python3 tests/test-shell.py --cpus 1` | syntax / memory / append / jobs 全部 PASS |
 
 未执行：三核 QEMU 回归与 Linux CI。本批不涉及内核、页表、信号与磁盘格式，按计划 §2.5 只要求宿主测试、构建和一次 QEMU 冒烟；合并前仍以 PR 的 Linux 单核/三核 CI 为准。
 
@@ -883,16 +883,16 @@ trace: 4 3 enter open("/no/such/file",0,1ac8)
 | --- | --- |
 | `make fmt && git diff --exit-code` | 无差异 |
 | `make kernel/kernel fs.img` | 通过，3200 块 / 47 元数据块 |
-| `python3 test-harness.py` | 21 项通过 |
-| `python3 test-auth.py` | 1 项通过 |
-| `python3 test-xv6.py dedicated --cpus 3` | 13 项全部 PASS，`fslimit` 48.9 s，`tracetest` 22.6 s |
-| `python3 test-xv6.py dedicated --cpus 1` | 13 项全部 PASS，`fslimit` 45.8 s，`tracetest` 20.9 s |
-| `python3 test-xv6.py usertests --cpus 3` | `ALL TESTS PASSED`，197.9 s |
-| `python3 test-xv6.py usertests --cpus 1` | `ALL TESTS PASSED`，181.6 s |
-| `python3 test-xv6.py crash --cpus 3` | PASS，7.7 s |
-| `python3 test-xv6.py crash --cpus 1` | PASS，7.3 s |
-| `python3 test-stage3.py --cpus 1` / `--cpus 3` | 两项均 PASS |
-| `python3 test-shell.py --cpus 1` / `--cpus 3` | syntax / memory / append / jobs 全部 PASS |
+| `python3 tests/test-harness.py` | 21 项通过 |
+| `python3 tests/test-auth.py` | 1 项通过 |
+| `python3 tests/test-xv6.py dedicated --cpus 3` | 13 项全部 PASS，`fslimit` 48.9 s，`tracetest` 22.6 s |
+| `python3 tests/test-xv6.py dedicated --cpus 1` | 13 项全部 PASS，`fslimit` 45.8 s，`tracetest` 20.9 s |
+| `python3 tests/test-xv6.py usertests --cpus 3` | `ALL TESTS PASSED`，197.9 s |
+| `python3 tests/test-xv6.py usertests --cpus 1` | `ALL TESTS PASSED`，181.6 s |
+| `python3 tests/test-xv6.py crash --cpus 3` | PASS，7.7 s |
+| `python3 tests/test-xv6.py crash --cpus 1` | PASS，7.3 s |
+| `python3 tests/test-stage3.py --cpus 1` / `--cpus 3` | 两项均 PASS |
+| `python3 tests/test-shell.py --cpus 1` / `--cpus 3` | syntax / memory / append / jobs 全部 PASS |
 | 临时 panic 构建 + 手工启动 | 转储出 pid/ppid、`open` 路径与参数；还原后重新构建通过 |
 
 手工 `/trace -e open /ls /` 能看到 `open("//etc",0x0,0xE) = 4` 这类带路径的记录；`/ls` 的逐字符写和目录读会产生上千条记录，环回绕时输出 `[trace: 724 older records lost]`，符合“诊断流不是可靠审计日志”的定位。
@@ -965,15 +965,15 @@ trace: 4 3 enter open("/no/such/file",0,1ac8)
 | --- | --- |
 | `make fmt && git diff --exit-code`（提交后） | 无差异 |
 | `make kernel/kernel fs.img` | 通过，3200 块 / 47 元数据块；镜像用到 2434 块，余 766 块 |
-| `python3 test-harness.py` / `test-auth.py` | 21 项 / 1 项通过 |
-| `python3 test-tools.py` | 30 项通过 |
-| `python3 test-tools.py --qemu` | 33 项通过；坏 nlink 镜像报 `violation: inode 2: nlink 2 but 1 directory entries name it`，坏位图镜像报 `violation: metadata block 1 is marked free in the bitmap`，两者退出码均为 1 |
-| `python3 test-xv6.py dedicated --cpus 1` | 14 项全部 PASS，`check` 1.492 s，`fslimit` 48.165 s，`tracetest` 21.775 s |
-| `python3 test-xv6.py dedicated --cpus 3` | 14 项全部 PASS，`check` 1.599 s，`fslimit` 56.532 s，`tracetest` 22.763 s |
-| `python3 test-xv6.py usertests --cpus 1` / `--cpus 3` | `ALL TESTS PASSED`，197.824 s / 199.933 s |
-| `python3 test-xv6.py crash --cpus 1` / `--cpus 3` | PASS，7.362 s / 7.68 s |
-| `python3 test-stage3.py --cpus 1` / `--cpus 3` | 均 PASS |
-| `python3 test-shell.py --cpus 1` / `--cpus 3` | syntax / memory / append / jobs 全部 PASS |
+| `python3 tests/test-harness.py` / `test-auth.py` | 21 项 / 1 项通过 |
+| `python3 tests/test-tools.py` | 30 项通过 |
+| `python3 tests/test-tools.py --qemu` | 33 项通过；坏 nlink 镜像报 `violation: inode 2: nlink 2 but 1 directory entries name it`，坏位图镜像报 `violation: metadata block 1 is marked free in the bitmap`，两者退出码均为 1 |
+| `python3 tests/test-xv6.py dedicated --cpus 1` | 14 项全部 PASS，`check` 1.492 s，`fslimit` 48.165 s，`tracetest` 21.775 s |
+| `python3 tests/test-xv6.py dedicated --cpus 3` | 14 项全部 PASS，`check` 1.599 s，`fslimit` 56.532 s，`tracetest` 22.763 s |
+| `python3 tests/test-xv6.py usertests --cpus 1` / `--cpus 3` | `ALL TESTS PASSED`，197.824 s / 199.933 s |
+| `python3 tests/test-xv6.py crash --cpus 1` / `--cpus 3` | PASS，7.362 s / 7.68 s |
+| `python3 tests/test-stage3.py --cpus 1` / `--cpus 3` | 均 PASS |
+| `python3 tests/test-shell.py --cpus 1` / `--cpus 3` | syntax / memory / append / jobs 全部 PASS |
 | 同会话 `check --stats` → `fslimit 650` → `mixstress` → `cowtest` → `check --stats` | 前后完全一致：`fd=12 vma=0 inode_used=56 blocks_used=2434 inodes_used=56`，`violations=0` |
 | 单次扫描耗时（宿主侧连续 6 次计时） | 每次约 0.08 s（含命令回显与轮询，轮询间隔 20 ms） |
 | `fslimit --check`（同一会话末尾追加检查） | PASS |
@@ -1007,7 +1007,7 @@ trace: 4 3 enter open("/no/such/file",0,1ac8)
 | `Makefile` | `make dev`（`DEVSOCKET`，默认 `~/.onyx-dev/dev.sock`）、`make dev-reload`、`devlink-test`、`UPROGS`/`OBJS` |
 | `tools/onyxctl.py` | 仅标准库的宿主客户端与 CLI，含 `watch` 热重载 |
 | `test-devlink.py` | 端到端测试：自己启动 `make dev`，临时 socket，结束时杀掉整个进程组 |
-| `.github/workflows/test.yml` | 单核/三核 Linux job 增加 `python3 test-devlink.py` |
+| `.github/workflows/test.yml` | 单核/三核 Linux job 增加 `python3 tests/test-devlink.py` |
 | README、USER_GUIDE、help | 命令、开发接口边界与限制 |
 
 **协议**
@@ -1044,7 +1044,7 @@ trace: 4 3 enter open("/no/such/file",0,1ac8)
 | --- | --- |
 | `make dev` 启动 | 探针打印 `devlink: virtio-serial ready, rxq=8 txq=8 descriptors=8, features=0:30000006` |
 | `make qemu` 普通启动 | 无 devlink 输出；`ps` 中没有 `agent`；`cat /dev/agent` 返回读错误，登录与既有流程不变 |
-| `python3 test-devlink.py` | 6 项全部 PASS：ping protocol=1、exec `testrun cowtest` 退出码 0、9000 字节 put/get SHA-256 一致、`/dev/agent` 模式 0600、热重载 516 ms、失败命令保留 127 |
+| `python3 tests/test-devlink.py` | 6 项全部 PASS：ping protocol=1、exec `testrun cowtest` 退出码 0、9000 字节 put/get SHA-256 一致、`/dev/agent` 模式 0600、热重载 516 ms、失败命令保留 127 |
 | `make dev-reload` / `onyxctl watch` 手工验证 | 保存 `user/echo.c` 后 532 ms 内打印新程序输出，QEMU 不重启、`fs.img` 不重建 |
 | `make kernel/kernel fs.img` | 通过；镜像 2471/3200 块，余 682 块 |
 | `test-harness.py` / `test-auth.py` / `test-tools.py` | 21 / 1 / 30 项通过 |
@@ -1098,15 +1098,15 @@ trace: 4 3 enter open("/no/such/file",0,1ac8)
 | --- | --- |
 | `make fmt && git diff --exit-code` | 通过（首次 `make fmt` 修正 `MAX_SECONDS` 的宏对齐一处） |
 | `make kernel/kernel fs.img` | 通过，`nmeta 47`、`balloc: first 2565`、3200 块，镜像含 `user/_sleep` |
-| `python3 test-harness.py` | 21 项通过 |
-| `python3 test-auth.py` | 1 项通过 |
-| `python3 test-tools.py` | 35 项通过（8.3 s） |
-| `python3 test-tools.py --qemu` | 38 项通过（11.9 s，含一次客户机启动与 `put` 写回读） |
-| `python3 test-stage3.py` | 2/2 通过（`test_login`、`test_invalid_images`），CPU=3 |
-| `python3 test-shell.py` | 4/4 通过（syntax / memory / append / jobs），CPU=3 |
-| `./test-xv6.py dedicated --cpus 3` | 14 项全部 PASS：`check` 1.4 s、`cowtest` 1.5 s、`kmemtest` 1.4 s、`waitxtest` 1.8 s、`cputest` 5.3 s、`priotest` 7.3 s、`idtest` 1.3 s、`permtest` 3.7 s、`privtest` 2.4 s、`mmaptest` 5.8 s、`mixstress` 8.2 s、`sigtest` 2.6 s、`fslimit` 64.6 s、`tracetest` 26.9 s |
-| `./test-xv6.py usertests --cpus 3` | `ALL TESTS PASSED`，251.5 s |
-| `./test-xv6.py crash --cpus 1` / `--cpus 3` | PASS，6.8 s / 7.2 s |
+| `python3 tests/test-harness.py` | 21 项通过 |
+| `python3 tests/test-auth.py` | 1 项通过 |
+| `python3 tests/test-tools.py` | 35 项通过（8.3 s） |
+| `python3 tests/test-tools.py --qemu` | 38 项通过（11.9 s，含一次客户机启动与 `put` 写回读） |
+| `python3 tests/test-stage3.py` | 2/2 通过（`test_login`、`test_invalid_images`），CPU=3 |
+| `python3 tests/test-shell.py` | 4/4 通过（syntax / memory / append / jobs），CPU=3 |
+| `./tests/test-xv6.py dedicated --cpus 3` | 14 项全部 PASS：`check` 1.4 s、`cowtest` 1.5 s、`kmemtest` 1.4 s、`waitxtest` 1.8 s、`cputest` 5.3 s、`priotest` 7.3 s、`idtest` 1.3 s、`permtest` 3.7 s、`privtest` 2.4 s、`mmaptest` 5.8 s、`mixstress` 8.2 s、`sigtest` 2.6 s、`fslimit` 64.6 s、`tracetest` 26.9 s |
+| `./tests/test-xv6.py usertests --cpus 3` | `ALL TESTS PASSED`，251.5 s |
+| `./tests/test-xv6.py crash --cpus 1` / `--cpus 3` | PASS，6.8 s / 7.2 s |
 | 手工验证 | `sleep 0/1/5`、`sleep`（usage，退出码 2）、`sleep abc`/`-1`/`1.5`/`999999999`（拒绝）、`cd /etc` 后 `ls` 可用、`./ls` 失败、`/ls` 可用、`sleep 5` 中 Ctrl-C 终止 |
 | `df` | 2568/3200 块已用、62/200 inode 已用；比加 `sleep` 前多 42 块、1 个 inode |
 
@@ -1160,8 +1160,8 @@ macOS arm64 的 QEMU 单核、三核均通过全部 6 项 Shell 测试。新增�
 新增验证入口：
 
 ```sh
-python3 test-shell.py --cpus 1
-python3 test-shell.py --cpus 3
+python3 tests/test-shell.py --cpus 1
+python3 tests/test-shell.py --cpus 3
 # 独立复现某一项：--case syntax / memory / append / jobs
 ```
 
@@ -1191,7 +1191,7 @@ python3 test-shell.py --cpus 3
 
 #### 后续修复：中断时序与 `fg` 接管顺序（同日追加）
 
-基线：`026592a`。main 的 CI 在 `linux (1)` 的 `python3 test-shell.py` 步骤失败，`linux (3)` 与 macOS 通过。`026592a` 相对上一成功的 `f40b73a` 只新增 `README.md` 一行与 `USER_GUIDE.md`，未改动代码，因此失败与本提交内容无关，而是 c69ae87 引入的时序缺陷。
+基线：`026592a`。main 的 CI 在 `linux (1)` 的 `python3 tests/test-shell.py` 步骤失败，`linux (3)` 与 macOS 通过。`026592a` 相对上一成功的 `f40b73a` 只新增 `README.md` 一行与 `USER_GUIDE.md`，未改动代码，因此失败与本提交内容无关，而是 c69ae87 引入的时序缺陷。
 
 失败机理：`waitpg()` 在组内首个成员变成僵尸即返回，`job_wait()` 随后把终端前台组交还 Shell，而同组其他成员可能仍在退出，于是紧接提示符的一次 `jobs` 仍会列出该组。上文“开发与测试记录”已记录“组信号按成员投递”并为停止路径加了有界轮询，中断路径没有对应处理。另一条路径是同步信号本身不可靠：用例用被测作业的控制台输出判断“`fg` 已生效”，但同一作业被 `bg` 唤醒后的后台运行会产生相同输出，因此 ^C 可能在 Shell 尚未执行 `fg` 时发出——此时 ^C 送交 Shell 自身，并清空尚未读取的 `fg` 命令行。
 
@@ -1201,7 +1201,7 @@ python3 test-shell.py --cpus 3
 | 用被测作业的控制台输出当同步时钟，而 `bg` 唤醒的后台运行会产生同样输出 | 同步期间不保留写控制台的后台作业：循环只做“停止 → `fg` → ^C”，`bg` 语义改为对作业表断言 | `test-shell.py` 拆分用例 |
 | `fg` 先 `killpg(SIGCONT)` 再 `tcsetpgrp`，作业可在 Shell 仍是终端前台组时输出 | 先把作业装为终端前台组，再唤醒它 | `user/sh.c` 调整 `fg` 分支顺序 |
 
-复现与验证：在未修改的 `026592a` 上，`CPUS=1 python3 test-shell.py --case jobs` 连续 30 次失败 4 次（约 13%）；修复后的同一命令在 `CPUS=1`、`CPUS=3` 各连续 40 次均无失败。用例分项、`make fmt && git diff --exit-code` 均在本地通过；本地为 macOS，最终以 Linux CI 单核/三核结果为准。
+复现与验证：在未修改的 `026592a` 上，`CPUS=1 python3 tests/test-shell.py --case jobs` 连续 30 次失败 4 次（约 13%）；修复后的同一命令在 `CPUS=1`、`CPUS=3` 各连续 40 次均无失败。用例分项、`make fmt && git diff --exit-code` 均在本地通过；本地为 macOS，最终以 Linux CI 单核/三核结果为准。
 
 #### 剩余限制
 
@@ -1403,7 +1403,7 @@ uname -a          # 必须显示 Linux，而不是 Windows
 非交互脚本或 CI 风格调用使用：
 
 ```sh
-conda run -n onyxos python3 test-harness.py
+conda run -n onyxos python3 tests/test-harness.py
 ```
 
 每台开发机只准备一次；之后每个批次、每个新窗口只重复激活与版本自检，不重复安装。macOS 本机已有 `onyxos` 环境；Windows 开发者按 §2.2 在 WSL2 内一次性建立同名环境。若环境漂移，先按 `AGENTS.md` 修好这台机器上的这一套环境，不在批次内新建替代环境。
@@ -1514,23 +1514,23 @@ Windows/WSL2 属于 Linux 环境，必须按 §2.5 跑完整的单核/三核验�
 ```sh
 make fmt && git diff --exit-code
 make kernel/kernel fs.img
-python3 test-harness.py
-python3 test-auth.py
+python3 tests/test-harness.py
+python3 tests/test-auth.py
 ```
 
 涉及内核、调度、内存、信号、页表的批次还必须执行：
 
 ```sh
-python3 test-stage3.py --cpus 1
-python3 test-stage3.py --cpus 3
-python3 test-xv6.py dedicated --cpus 1
-python3 test-xv6.py dedicated --cpus 3
-python3 test-xv6.py usertests --cpus 1
-python3 test-xv6.py usertests --cpus 3
-python3 test-xv6.py crash --cpus 1
-python3 test-xv6.py crash --cpus 3
-python3 test-shell.py --cpus 1
-python3 test-shell.py --cpus 3
+python3 tests/test-stage3.py --cpus 1
+python3 tests/test-stage3.py --cpus 3
+python3 tests/test-xv6.py dedicated --cpus 1
+python3 tests/test-xv6.py dedicated --cpus 3
+python3 tests/test-xv6.py usertests --cpus 1
+python3 tests/test-xv6.py usertests --cpus 3
+python3 tests/test-xv6.py crash --cpus 1
+python3 tests/test-xv6.py crash --cpus 3
+python3 tests/test-shell.py --cpus 1
+python3 tests/test-shell.py --cpus 3
 ```
 
 只改宿主工具、文档或纯用户态脚本的批次，可以只跑对应宿主测试、构建和一次 QEMU 冒烟；但合并前仍需以 PR 的 Linux 单核/三核 CI 为准。macOS 构建通过或 Windows/WSL2 本地通过都不能代替 Linux CI 的完整回归。
@@ -1625,11 +1625,11 @@ python3 test-shell.py --cpus 3
 
 ```sh
 make mkfs/mkfs kernel/kernel fs.img
-python3 test-tools.py
+python3 tests/test-tools.py
 python3 tools/onyxfs.py fsck fs.img
 python3 tools/onyxfs.py ls fs.img
 python3 tools/symbolize.py --kernel "$(riscv64-elf-nm kernel/kernel | awk '$3 == "panic" {print "0x" $1; exit}')"
-python3 test-tools.py --qemu
+python3 tests/test-tools.py --qemu
 ```
 
 WSL2/Linux 上把示例中的 `riscv64-elf-nm` 换成 `riscv64-linux-gnu-nm`；`symbolize.py` 本身会按前缀探测，示例只是先取一个已知符号地址。
@@ -2309,14 +2309,14 @@ Shell 内建 `umask` 显示当前值，`umask OCTAL` 设置值；严格检查八
 ```sh
 export CPUS=1  # 完成后改成 3，重复整条链
 make fmt
-python3 test-harness.py
-python3 test-auth.py
+python3 tests/test-harness.py
+python3 tests/test-auth.py
 make kernel/kernel fs.img
-python3 test-stage3.py
-python3 test-shell.py
-python3 test-xv6.py dedicated
-python3 test-xv6.py usertests
-python3 test-xv6.py crash
+python3 tests/test-stage3.py
+python3 tests/test-shell.py
+python3 tests/test-xv6.py dedicated
+python3 tests/test-xv6.py usertests
+python3 tests/test-xv6.py crash
 ```
 
 测试会重建 fs.img，先备份需要保留的账户和文件；本次文档工作未执行这些命令。干净提交上 `make fmt && git diff --exit-code` 应无差异。macOS 构建通过不替代 Linux 1/3 核回归，合并以 PR CI 为准。
@@ -3221,7 +3221,7 @@ exec 保留身份（fork 一个孙进程去 `exec id`，把输出经管道读回
 | 1 | 权限检查漏一处 ⇒ 静默越权 | 每个被检查的入口都要有**成对的负向用例**；判定收敛到唯一函数 `perm_ok()` |
 | 2 | 磁盘格式改错 ⇒ 镜像读不出来 | §4 方案 A 保持布局不变；`FSMAGIC` 变更使旧镜像被明确拒绝而非误读 |
 | 3 | `struct dinode` 大小不整除 1024 ⇒ `mkfs` 断言失败 | 已核算：方案 A 恰好 64 字节；实施后**必须**跑一次 `mkfs` 确认断言通过 |
-| 4 | 改成登录后 CI 全部超时 | §7.5 的 root 免密默认；实施后必须实跑 `./test-xv6.py usertests` 与 `crash` |
+| 4 | 改成登录后 CI 全部超时 | §7.5 的 root 免密默认；实施后必须实跑 `./tests/test-xv6.py usertests` 与 `crash` |
 | 5 | `psinfo` 跨页改造漏改用户侧 ⇒ `ps` 读到错位数据 | 内核与 `user/ps.c` 成对修改，并在 `psinfo.h` 里写死一句注释说明页数 |
 | 6 | `-Werror` 打回（尤其 macOS 的 riscv64-elf-gcc） | 新增的未使用变量、只写不读的变量会挂 macOS job；这是已踩过的坑 |
 | 7 | 本机无编译器、无 qemu | **所有实现只能静态审查 + 交给用户在 WSL 验证**；`ci-check.py` 与 `ccheck.py` 是唯一防线，每被真实编译器打回一类错误就补一条检查 |

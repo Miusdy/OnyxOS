@@ -7,8 +7,8 @@ the batch exists for: liveness, exec, file transfer and hot reload.  The
 serial console is captured to test-results/ and the qemu process group is
 killed at the end, so a failure leaves a log and nothing running.
 
-    python3 test-devlink.py            # build first: make kernel/kernel fs.img
-    python3 test-devlink.py --keep     # leave qemu running for inspection
+    python3 tests/test-devlink.py            # build first: make kernel/kernel fs.img
+    python3 tests/test-devlink.py --keep     # leave qemu running for inspection
 
 The serial-console tests (test-xv6.py, test-shell.py) stay authoritative
 for terminal semantics; this file only exercises the second path.
@@ -26,7 +26,7 @@ import tempfile
 import time
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 RESULTS = ROOT / "test-results"
 
 

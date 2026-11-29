@@ -3,10 +3,10 @@
 #
 # python script that tests xv6 without having to boot it and type to its shell
 #
-# ./test-xv6.py usertests  (runs usertests)
-# ./test-xv6.py -q usertests (runs the quick tests of usertests)
-# ./test-xv6.py crash  (runs the crash tests)
-# ./test-xv6.py log (runs the log crash test)
+# ./tests/test-xv6.py usertests  (runs usertests)
+# ./tests/test-xv6.py -q usertests (runs the quick tests of usertests)
+# ./tests/test-xv6.py crash  (runs the crash tests)
+# ./tests/test-xv6.py log (runs the log crash test)
 
 import argparse, os, json, re, signal, socket, struct, subprocess, sys, tempfile, time
 from subprocess import run
@@ -37,7 +37,7 @@ def fs_magic():
     at the image rather than at the stale copy.  The header is the only place
     the number means anything, so read it from there.
     """
-    header = Path(__file__).resolve().parent / "kernel" / "fs.h"
+    header = Path(__file__).resolve().parents[1] / "kernel" / "fs.h"
     m = re.search(r"^\s*#define\s+FSMAGIC\s+(0x[0-9a-fA-F]+)",
                   header.read_text(), re.M)
     if not m:

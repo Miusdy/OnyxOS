@@ -25,12 +25,7 @@ OnyxOS/
 ├── .github/workflows/  Linux / macOS CI
 ├── Makefile            构建、QEMU 启动、格式化入口
 ├── AGENTS.md           开发环境、验证与提交要求
-├── test-harness.py     宿主错误路径测试
-├── test-auth.py        口令哈希参考校验
-├── test-tools.py       宿主工具（onyxfs/symbolize）测试
-├── test-stage3.py      登录、退避、文件隔离与重启持久性测试
-├── test-shell.py       终端作业控制、解析恢复、内存稳定与追加重定向测试
-├── test-xv6.py         QEMU 内核测试驱动（dedicated / usertests / crash）
+├── tests/              宿主工具、Shell、DevLink 与内核回归测试
 ├── README.md           本文档
 ├── README              xv6 原始说明，随 fs.img 打包，不是本文档
 └── LICENSE / LICENSE.xv6   本项目与 xv6 的许可证
@@ -277,24 +272,10 @@ if (p != MAP_FAILED) {
 需要 Python 3、QEMU ≥ 7.2、RISC-V GCC/binutils、GNU make 与 bc。
 
 ```sh
-python3 test-harness.py                        # 宿主错误路径回归
-python3 test-auth.py                           # 口令哈希参考校验
-python3 test-tools.py                          # 宿主镜像工具与符号化（不需要 QEMU）
-python3 test-tools.py --qemu                   # 额外启动一次客户机，回读 put 写入的文件
-python3 test-stage3.py --cpus 1                # 登录、退避、隔离、持久性
-python3 test-stage3.py --cpus 3
-python3 test-shell.py --cpus 1                 # Shell 交互与错误路径
-python3 test-shell.py --cpus 3
-
-./test-xv6.py dedicated --cpus 1 --repeat 10   # 专用测试连续验收
-./test-xv6.py dedicated --cpus 3 --repeat 10
-./test-xv6.py usertests --cpus 1               # 完整回归
-./test-xv6.py usertests --cpus 3
-./test-xv6.py crash --cpus 1                   # 崩溃恢复
-./test-xv6.py crash --cpus 3
-
-python3 test-devlink.py                         # DevLink：自己启动 make dev，跑 6 项端到端检查
+make test  # 顺序运行公共测试、Linux CI 对应的单核和三核客户机套件
 ```
+
+只需复测部分功能时，从仓库根目录运行 `make test-common`（宿主检查和单核镜像冒烟）、`make test-guest CPUS=3`（指定核数的客户机回归），或直接运行单项，例如 `python3 tests/test-shell.py --cpus 1`。完整运行 `make test` 已覆盖这些项目。
 
 - `dedicated` 集合：`cowtest`、`kmemtest`、`waitxtest`、`cputest`、`priotest`、`idtest`、`permtest`、`privtest`、`mmaptest`、`mixstress`、`sigtest`、`fslimit`、`tracetest`、`check`。
 - `test-xv6.py --check` 在每个专用用例成功后，于同一 QEMU 会话末尾执行 `testrun check --stats`，默认关闭。

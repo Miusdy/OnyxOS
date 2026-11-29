@@ -75,3 +75,6 @@ entry("tracectl");
 entry("traceread");
 
 entry("kcheck");
+
+entry("profctl");
+entry("profdump");

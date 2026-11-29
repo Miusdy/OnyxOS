@@ -335,6 +335,16 @@ r_sp()
   return x;
 }
 
+// read the frame pointer (s0).  backtrace() walks the saved-s0 chain, which
+// exists because the kernel is built with -fno-omit-frame-pointer.
+static inline uint64
+r_fp()
+{
+  uint64 x;
+  asm volatile("mv %0, s0" : "=r"(x));
+  return x;
+}
+
 // read and write tp, the thread pointer, which xv6 uses to hold
 // this core's hartid (core number), the index into cpus[].
 static inline uint64

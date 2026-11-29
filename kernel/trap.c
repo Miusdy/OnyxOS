@@ -5,6 +5,7 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
+#include "prof.h"
 
 struct spinlock tickslock;
 uint ticks;
@@ -195,10 +196,14 @@ clockintr()
   // 1 means supervisor mode.  That is the user/system time split.
   struct proc *p = myproc();
   if (p) {
-    if (r_sstatus() & SSTATUS_SPP)
-      __atomic_fetch_add(&p->k_ticks, 1, __ATOMIC_RELAXED);
-    else
+    uint64 sstatus = r_sstatus();
+    int user = (sstatus & SSTATUS_SPP) == 0;
+
+    prof_sample(r_sepc(), p->pid, user ? PROF_USER : PROF_KERNEL);
+    if (user)
       __atomic_fetch_add(&p->u_ticks, 1, __ATOMIC_RELAXED);
+    else
+      __atomic_fetch_add(&p->k_ticks, 1, __ATOMIC_RELAXED);
   }
 
   // ask for the next timer interrupt. this also clears

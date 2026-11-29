@@ -4,6 +4,7 @@
 #include "kernel/fsstat.h"
 #include "kernel/sysinfo.h"
 #include "kernel/trace.h"
+#include "kernel/prof.h"
 
 struct stat;
 
@@ -103,3 +104,5 @@ int munmap(void *, uint64);
 
 // check.c
 int kcheck(char *, int);
+int profctl(int op, int pid);
+int profdump(struct prof_rec *, int max);

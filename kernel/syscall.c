@@ -86,6 +86,8 @@ extern uint64 sys_munmap(void);
 extern uint64 sys_tracectl(void);
 extern uint64 sys_traceread(void);
 extern uint64 sys_kcheck(void);
+extern uint64 sys_profctl(void);
+extern uint64 sys_profdump(void);
 
 // Prototypes for the functions that handle system calls.
 extern uint64 sys_fork(void);
@@ -181,6 +183,8 @@ static uint64 (*syscalls[])(void) = {
   [SYS_tracectl] = sys_tracectl,
   [SYS_traceread] = sys_traceread,
   [SYS_kcheck] = sys_kcheck,
+  [SYS_profctl] = sys_profctl,
+  [SYS_profdump] = sys_profdump,
   // clang-format on
 };
 

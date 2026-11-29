@@ -14,6 +14,7 @@ main()
     consoleinit();
     printkinit();
     traceinit(); // syscall flight recorder ring
+    prof_init(); // sampling profiler
     printk("\n");
     printk("xv6 kernel is booting\n");
     printk("\n");

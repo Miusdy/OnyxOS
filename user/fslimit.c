@@ -2,7 +2,7 @@
 // into checked facts instead of numbers you have to read out of the
 // source and reason about.
 //
-// Six checks, in the order docs/batch13-plan.md lists them:
+// Six checks, in the order docs/README.md#batch13-plan lists them:
 //
 //   1. a directory keeps working past its ten direct blocks, i.e. once
 //      entries live in the indirect block (entry 641 onwards)

@@ -7,7 +7,7 @@ OnyxOS 以 **xv6-riscv**（`riscv` 分支，基线 `9e3161a`）的内核骨架�
 项目处于活跃开发阶段，后续将继续补充新特性，方向见[后续规划](#后续规划)。
 
 - 第一次使用？请阅读[普通用户使用指南](USER_GUIDE.md)，从环境准备、登录到文件操作与备份逐步上手。
-- 各能力的实现细节与验收结论见[开发文档索引](docs/README.md)。
+- 各能力的实现细节与验收结论见[开发手册](docs/README.md)。
 - 开发环境、验证流程与提交要求见 [AGENTS.md](AGENTS.md)。
 
 ---
@@ -252,13 +252,13 @@ if (p != MAP_FAILED) {
 }
 ```
 
-文件映射使用 `MAP_PRIVATE`、可读普通文件 fd 与页对齐偏移，首次访问按页读取，私有写入不回写文件。完整语义与限制见[阶段四验证记录](docs/stage4-validation.md)。
+文件映射使用 `MAP_PRIVATE`、可读普通文件 fd 与页对齐偏移，首次访问按页读取，私有写入不回写文件。完整语义与限制见[阶段四验证记录](docs/README.md#stage4-validation)。
 
 ---
 
 ## 后续规划
 
-已完成的阶段一至四见[路线图](docs/minios-roadmap.md)。以下方向为候选，按目标选择推进，同一时间只深入一个子系统；每项独立设计、独立验收，不承诺全部完成。
+已完成的阶段一至四见[路线图](docs/README.md#minios-roadmap)。以下方向为候选，按目标选择推进，同一时间只深入一个子系统；每项独立设计、独立验收，不承诺全部完成。
 
 | 方向 | 计划范围 | 前置条件与验收重点 |
 | --- | --- | --- |
@@ -307,7 +307,7 @@ python3 test-devlink.py                         # DevLink：自己启动 make de
 - 同一 checkout 的 QEMU 测试不能并发执行。
 - CI 在 Linux 上以单核/三核各跑一遍完整测试（上限 30 分钟），macOS 仅验证构建。
 
-设计与验收记录：[阶段一](docs/stage1-validation.md)、[阶段三](docs/stage3-validation.md)、[阶段四](docs/stage4-validation.md)、[目录与容量边界](docs/batch13-plan.md)、[批次实施记录](docs/batches.md)、[项目完整性审计](docs/integrity-audit.md)、[路线图](docs/minios-roadmap.md)。
+设计与验收记录：[阶段一](docs/README.md#stage1-validation)、[阶段三](docs/README.md#stage3-validation)、[阶段四](docs/README.md#stage4-validation)、[目录与容量边界](docs/README.md#batch13-plan)、[批次实施记录](docs/README.md#batches)、[项目完整性审计](docs/README.md#integrity-audit)、[路线图](docs/README.md#minios-roadmap)。
 
 ---
 

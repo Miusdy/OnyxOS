@@ -4,7 +4,7 @@ OnyxOS 是基于 xv6-riscv 的 64 位 RISC-V 操作系统。阶段按能力验�
 
 ## 开发进度
 
-以主线 `975e3a2` 为基准，阶段一至四已完成。批次 14–17 已交付宿主工具、trace、check 和 DevLink；批次 18 的采样剖析与批次 19 的故障注入仍待实施。批次 20 已交付 sleep 和命令查找，剩余 rename/mv、Shell 条件执行与退出状态、shebang 和启动脚本。阶段五尚待整体验收。
+以主线 `975e3a2` 为基准，阶段一至四已完成。批次 14–18 已交付宿主工具、trace、check、DevLink 与采样剖析；批次 19 的故障注入仍待实施。批次 20 已交付 sleep 和命令查找，剩余 rename/mv、Shell 条件执行与退出状态、shebang 和启动脚本。阶段五尚待整体验收。
 
 构建入口和功能概览见[项目首页](../README.md)，开发环境、格式与提交要求见[贡献约定](../AGENTS.md)。下文验收结果对应各自记录的版本，计划章节中的命令和接口可能尚未实现。
 
@@ -1308,6 +1308,59 @@ Git `merge-tree --write-tree origin/main 21245c8` 可以无文本冲突地构造
 主线准确提交 `bfafc0f` 的 [GitHub Actions](https://github.com/Miusdy/OnyxOS/actions/runs/37192830284) 已全部完成并成功：Linux 单核、三核分别通过格式、宿主错误路径、PBKDF2、构建、阶段三认证、11 个专用程序、完整 usertests 和三类崩溃恢复测试；macOS 通过内核与文件系统镜像构建。此结果来自合并后的主线，不是仅引用 PR 分支结果。
 
 文档复核还修正 README 遗留的程序计数：`UPROGS` 实为 44 项，`help` 索引为 43 条，唯一未列入索引的用户程序是 `help` 自身。此次补记与计数修正不改变运行行为或既有测试断言。
+
+#### 批次 18 — 采样剖析与 panic 回溯
+
+目标是回答"时间花在哪个函数"，并把 panic 从一行字符串变成可符号化的现场。本批新增两个 root-only 系统调用、一个用户命令和一个自检程序；不在内核里嵌符号表，符号化交给批 14 的 `tools/symbolize.py`。
+
+**交付**
+
+| 文件 | 内容 |
+| --- | --- |
+| `kernel/prof.h`（新增） | `struct prof_rec`（24 B）、`PROF_SLOTS=2048`、三个 op 常量、user/kernel 标记 |
+| `kernel/prof.c`（新增） | 哈希表、`prof_init`、`prof_sample`、`profctl`、`profdump` |
+| `kernel/riscv.h` | 新增 `r_fp()`，读 `s0`，与 `r_sp()`/`r_tp()` 同风格 |
+| `kernel/trap.c` | `clockintr()` 中按 tick 采样 `r_sepc()`，复用已读的 `sstatus` 判定模式 |
+| `kernel/printk.c` | 新增 `backtrace()`；`panic()` 在打印原因后调用 |
+| `kernel/syscall.h`、`syscall.c`、`sysproc.c`、`defs.h`、`main.c` | `SYS_profctl=52`、`SYS_profdump=53`，分发表、实现与初始化 |
+| `user/prof.c`（新增） | `start` / `stop` / `clear` / `dump [-n N]` / `run cmd` |
+| `user/proftest.c`（新增） | 模式区分、停止后冻结、清空、非法 op |
+| `Makefile` | `OBJS` 增加 `$K/prof.o`；`UPROGS` 增加 `_prof`、`_proftest` |
+| `user/help.c`、`tests/test-xv6.py`、`README.md` | 帮助条目、`DEDICATED` 增加 `proftest`、命令表与计数（52 个程序） |
+
+**关键取舍**
+
+1. **`profctl` 的 `pid` 参数忽略。** 采样是全局开关，按 pid 过滤放在 `prof dump`。严格"只采样某 pid"会与子进程启动竞态，`trace` 已经用同样办法解决。
+2. **条目不存进程名。** 每项因此保持 24 B；`prof run` 本来就知道命令名，代价是 dump 必须在进程退出前做。
+3. **`profdump` 分 16 条一批拷贝。** 不持锁跨 `copyout`，与 `trace` 的规则一致；结果是近似快照，单个 count 可能在两批之间增长。
+4. **`backtrace` 只在 `panic()` 触发**，不开放手动接口。
+5. **栈上界用 `kstack + PGSIZE`**，计划写的是 `2 * PGSIZE`。`KSTACK()` 每进程预留两页，但 `context.sp = kstack + PGSIZE`，真正可用的栈只有一页；`trapframe` 是 `kalloc()` 单独分配的页，不在栈区。用 `2 * PGSIZE` 会把 trapframe 当栈帧读。
+
+**验收结果**
+
+环境：WSL2、QEMU 10.2.1、riscv64-linux-gnu-gcc 15.2.0、Python 3.14.4、clang-format 21.1.8，`CPUS=1`。
+
+| 检查 | 结果 |
+| --- | --- |
+| `make fmt && git diff --exit-code` | 通过 |
+| `make kernel/kernel fs.img` | 通过，`nmeta 47`、`balloc: first 2671`，镜像含 `_prof`、`_proftest` |
+| `proftest` | PASS，6.365 s；用户态循环产生 user 样本、`getpid()` 循环产生 kernel 样本；`stop` 后总计数不再变化；`clear` 后为 0；非法 op 返回 -1 |
+| `prof run /cputest` | 40 个样本，user 20 / kernel 20，与该程序自身按 tick 记账的 20/20 逐项吻合 |
+| `prof run /fslimit 650` | 323 个样本，user 1 / kernel 322；top 为 321 次命中 `0x8000143c` |
+| 手工 `prof start` + `ls /`、`ls /etc`、`cat /README`、`ls /home` + `prof stop` | 5 个样本，散在 3 个内核地址 |
+| 符号化 | `0x8000143c` → `pop_off`（`spinlock.c:116`）；`0x80004a56` → `usertrap`（`trap.c:70`）；`0x8000ce4` 未逐一还原；用户 `0xE8` → `cputest.c:90`，`0x180E` → `usys.S:72` |
+| 临时 panic 构建（不提交） | 4 帧：`panic`（`printk.c:272`）→ `sys_profctl`（符号落在 `sys_profdump:425` 边界）→ `syscall`（`syscall.c:235`）→ `usertrap`（`trap.c:88`）；末行为 `truncated at 0x3fffffffc000`，正好是 `kstack + PGSIZE`，边界校验生效 |
+
+未执行：`CPUS=3` 的 `proftest` 与完整回归（以 PR 的 Linux 单核/三核 CI 为准）。
+
+**限制（机制性，非实现缺陷）**
+
+- **内核态 PC 采样无法定位函数。** 本内核用 Sstc（`w_stimecmp`），定时器是超级态中断，受 `sstatus.SIE` 屏蔽。内核代码在临界区内 `SIE=0`，tick 只能挂起，直到 `pop_off()` 的 `intr_on()` 才被投递，`sepc` 因而指向开中断的下一跳。`fslimit` 的 321/323 落在 `pop_off` 正是因此。内核样本只能说明"有多少时间在内核"，不能回答"在哪个函数"。要拿到函数级内核热点，需改用 machine 模式定时器（`mtimecmp` + `timervec`）在 M 态采 `mepc`，属独立工作量。
+- 采样周期是一个 tick（100 ms），5 秒级用例只有约 50 个样本；报告必须给出样本数，样本不足时不能下结论。`cputest` 的用户阶段 20/20 落在同一地址，是该循环批次时长（约 0.1 s）与 tick 周期混叠所致，不代表采样器固定读同一 PC。
+- 只采 PC，不采调用栈，无法回答"谁调用的"。
+- 表为 2048 × 24 B 固定静态内存（48 KiB），另有 2 KiB 的 used 位；碰撞合并，输出是近似占比。
+- 每个用户程序在镜像里约 50 KB（未剥离符号），本批新增两个程序使镜像从 2566 块增至 2671 块，余量约 529 块。
+- `prof run` 只统计直接子进程；孙进程 pid 不同，查询时被过滤，需要覆盖整棵进程树时改用 `prof start` / `stop`。
 
 ## 开发计划与候选设计
 

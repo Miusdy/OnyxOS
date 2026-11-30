@@ -189,6 +189,8 @@ UPROGS=\
 	$U/_agent\
 	$U/_prof\
 	$U/_proftest\
+	$U/_mv\
+	$U/_renametest\
 
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)

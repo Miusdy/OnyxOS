@@ -56,3 +56,5 @@
 
 #define SYS_profctl  52
 #define SYS_profdump 53
+
+#define SYS_rename 54

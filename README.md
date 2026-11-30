@@ -267,7 +267,7 @@ if (p != MAP_FAILED) {
 | 批次 13 | 已完成 | `fslimit` 已纳入单核和三核回归，覆盖目录边界与资源耗尽场景。 |
 | 批次 14–17 | 已完成 | 依次交付宿主镜像工具与地址符号化、系统调用追踪 `trace`、内核不变式检查 `check`、宿主与客户机控制通道 DevLink。 |
 | 批次 18、19 | 待实施 | 批次 18 计划加入采样剖析与 panic 回溯，批次 19 计划加入故障注入与失败路径验证。 |
-| 批次 20 | 部分完成 | 20.2 已支持 `sleep` 和 Shell 命令查找。20.1 的 `rename`/`mv`、20.3 的 Shell 条件执行、`$?`、shebang 和 `/etc/rc` 待实施。 |
+| 批次 20 | 部分完成 | 20.1 已支持 `rename`/`mv`，20.2 已支持 `sleep` 和 Shell 命令查找。20.3 的 Shell 条件执行、`$?`、shebang 和 `/etc/rc` 待实施。 |
 
 阶段五待上述剩余能力交付后整体验收。各批的实现与验收条件见[批次实施记录](docs/README.md#batches)和[批次 14–20 开发计划](docs/README.md#batch14-dev-experience-plan)。
 

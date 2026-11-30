@@ -25,6 +25,16 @@
 #define MODE_FILE 0644
 #define MODE_DIR  0755
 
+// Serialize operations that lock multiple existing inodes. Unlink takes the
+// parent before its child, which need not follow inode-number order.
+static struct sleeplock rename_unlink_lock;
+
+void
+sysfileinit(void)
+{
+  initsleeplock(&rename_unlink_lock, "rename/unlink");
+}
+
 // Fetch the nth word-sized system call argument as a file descriptor
 // and return both the descriptor and the corresponding struct file.
 static int
@@ -236,6 +246,7 @@ sys_unlink(void)
     return -1;
   }
 
+  acquiresleep(&rename_unlink_lock);
   ilock(dp);
 
   // Removing a name modifies the directory, so it takes write
@@ -273,23 +284,19 @@ sys_unlink(void)
   iupdate(ip);
   iunlockput(ip);
 
+  releasesleep(&rename_unlink_lock);
   end_op();
 
   return 0;
 
 bad:
   iunlockput(dp);
+  releasesleep(&rename_unlink_lock);
   end_op();
   return -1;
 }
 
 // Rename a regular file inside one file system.
-//
-// The two parent directories are locked in inum order so that two renames in
-// opposite directions cannot deadlock.  The new name is created before the
-// old one is removed, and nlink is bumped first: a crash in between leaves
-// two names for the same inode (a hard link, which is consistent), never a
-// file with no name at all.
 static int
 rename1(char *old, char *new, struct cred cred)
 {
@@ -306,18 +313,12 @@ rename1(char *old, char *new, struct cred cred)
     return -1;
   }
 
-  // Same directory: lock once.  Different directories: lock by inode number
-  // so that rename(a,b) and rename(b,a) take the same order.
-  if (dp1 == dp2) {
-    ilock(dp1);
-  } else if (dp1->inum < dp2->inum) {
-    ilock(dp1);
+  ilock(dp1);
+  if (dp2 != dp1)
     ilock(dp2);
-  } else {
-    ilock(dp2);
-    ilock(dp1);
-  }
 
+  if (dp1->dev != dp2->dev || dp1->nlink == 0 || dp2->nlink == 0)
+    goto out;
   if (namecmp(n1, ".") == 0 || namecmp(n1, "..") == 0 ||
       namecmp(n2, ".") == 0 || namecmp(n2, "..") == 0)
     goto out;
@@ -326,6 +327,10 @@ rename1(char *old, char *new, struct cred cred)
 
   if ((ip = dirlookup(dp1, n1, &off1)) == 0)
     goto out;
+  if (ip == dp1 || ip == dp2) {
+    iput(ip);
+    goto out;
+  }
   ilock(ip);
   if (ip->type != T_FILE || ip->nlink < 1) {
     iunlockput(ip);
@@ -340,6 +345,11 @@ rename1(char *old, char *new, struct cred cred)
     goto out;
   }
   if (tgt != 0) {
+    if (tgt == dp1 || tgt == dp2) {
+      iput(tgt);
+      iunlockput(ip);
+      goto out;
+    }
     ilock(tgt);
     if (tgt->type != T_FILE) {
       iunlockput(tgt);
@@ -348,10 +358,7 @@ rename1(char *old, char *new, struct cred cred)
     }
   }
 
-  // New name first: until it exists, the old one must stay.
-  ip->nlink++;
-  iupdate(ip);
-
+  // Both directory entries change in one log transaction.
   if (tgt != 0) {
     // Overwrite the existing entry in place; the name is already right.
     memset(&de, 0, sizeof(de));
@@ -360,18 +367,14 @@ rename1(char *old, char *new, struct cred cred)
     if (writei(dp2, 0, (uint64)&de, off2, sizeof(de)) != sizeof(de))
       panic("rename: writei target");
   } else if (dirlink(dp2, n2, ip->inum) < 0) {
-    ip->nlink--;
-    iupdate(ip);
     iunlockput(ip);
     goto out;
   }
 
-  // Old name goes away; only now does nlink come back down.
+  // Moving one link preserves the source link count.
   memset(&de, 0, sizeof(de));
   if (writei(dp1, 0, (uint64)&de, off1, sizeof(de)) != sizeof(de))
     panic("rename: writei source");
-  ip->nlink--;
-  iupdate(ip);
 
   if (tgt != 0) {
     tgt->nlink--;
@@ -405,12 +408,11 @@ sys_rename(void)
     return -1;
 
   begin_op();
-  if (rename1(old, new, cred) < 0) {
-    end_op();
-    return -1;
-  }
+  acquiresleep(&rename_unlink_lock);
+  int result = rename1(old, new, cred);
+  releasesleep(&rename_unlink_lock);
   end_op();
-  return 0;
+  return result;
 }
 
 static struct inode *

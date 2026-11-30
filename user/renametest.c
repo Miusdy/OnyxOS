@@ -97,6 +97,15 @@ main(void)
   if (!exists("/rt-g") || !exists("/rt-d/b"))
     fail("same-inode rename removed a name");
 
-  printf("renametest: OK (7 cases)\n");
+  if (rename("/rt-d", "/rt-d/x") == 0 || rename("/rt-d/b", "/rt-d") == 0)
+    fail("accepted directory alias");
+  if (chdir("/rt-e") < 0 || unlink("/rt-e") < 0)
+    fail("prepare removed working directory");
+  if (rename("/rt-g", "lost") == 0 || !exists("/rt-g") || exists("lost"))
+    fail("moved into removed directory");
+  if (chdir("/") < 0 || unlink("/rt-g") < 0 || unlink("/rt-d/b") < 0 ||
+      unlink("/rt-d") < 0)
+    fail("cleanup");
+  printf("renametest: OK\n");
   exit(0);
 }

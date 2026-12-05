@@ -123,7 +123,7 @@ QEMU 默认参数为 `-m 128M -smp 3`，可用 `make qemu CPUS=1` 改变 hart �
 | `check [--stats]` | 内核不变式检查：进程表、VMA、fd、inode/目录、位图、日志头与页分配器；`--stats` 只打印计数 |
 | `prof run cmd` | 采样剖析：每 100 ms 采一个 PC，输出热点地址，配 `tools/symbolize.py` 还原 |
 | `proftest` | 采样剖析自检：用户/内核模式区分、停止后不再变化、清空生效 |
-| `failtest` | 故障注入自检：`kalloc`/`vmfault`/`copyout` 失败后系统恢复、无泄漏 |
+| `failtest` | 故障注入自检：`kalloc`/`copyout` 失败后系统恢复、无泄漏 |
 | `renametest` | `rename` 自检：同目录/跨目录、覆盖目标、同 inode、拒绝目录 |
 
 ---

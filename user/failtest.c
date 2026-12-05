@@ -7,8 +7,6 @@
 #include "kernel/sysinfo.h"
 #include "user/user.h"
 
-#define PGSIZE 4096
-
 static struct sysinfo si;
 
 static void
@@ -18,7 +16,7 @@ fail(char *what)
   exit(1);
 }
 
-static int
+static uint64
 memfree(void)
 {
   if (sysinfo(&si) < 0)
@@ -36,7 +34,8 @@ off(char *name)
 int
 main(void)
 {
-  int fds[2], pid, st, base;
+  int fds[2], pid, st;
+  uint64 base;
 
   base = memfree();
 
@@ -49,14 +48,12 @@ main(void)
     fail("kalloc injection did not expire");
   close(fds[0]);
   close(fds[1]);
-  off("kalloc");
 
   // 2. copyout: sysinfo has to copy its struct out, so it returns -1.
   if (failctl("copyout", 0, 1, getpid()) < 0)
     fail("arm copyout");
   if (sysinfo(&si) == 0)
     fail("sysinfo succeeded under copyout injection");
-  off("copyout");
   if (sysinfo(&si) < 0)
     fail("copyout injection did not expire");
 
@@ -67,7 +64,8 @@ main(void)
     fail("skip did not let the first call through");
   if (sysinfo(&si) == 0)
     fail("skip did not inject on the second call");
-  off("copyout");
+  if (sysinfo(&si) < 0)
+    fail("skip injection did not expire");
 
   // 4. pid filter: armed for an unrelated pid, another process is unaffected.
   if (failctl("copyout", 0, 1, getpid() + 1000) < 0)
@@ -79,13 +77,17 @@ main(void)
     fail("fork");
   if (wait(&st) != pid || st != 0)
     fail("pid filter leaked into another process");
+  if (failctl("copyout", 0, 1, getpid()) < 0)
+    fail("arm disarm test");
   off("copyout");
+  if (sysinfo(&si) < 0)
+    fail("explicit disarm");
 
   // 5. unknown name.
   if (failctl("nope", 0, 1, 0) == 0)
     fail("unknown name accepted");
 
-  if (memfree() < base - 8)
+  if (memfree() < base)
     fail("memory leaked after the injected failures");
 
   printf("failtest: OK (5 cases)\n");

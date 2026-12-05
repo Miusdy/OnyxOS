@@ -11,6 +11,8 @@
 #define PIPE  3
 #define LIST  4
 #define BACK  5
+#define AND   6
+#define OR    7
 
 #define MAXARGS 10
 #define MAXJOBS 16
@@ -21,6 +23,12 @@ struct job {
   int stopped;
 };
 static struct job jobs[MAXJOBS];
+
+// Exit status of the last command, visible as $?.
+static int laststatus;
+
+// Expanded argument buffers: one per argv slot, alive for the exec.
+static char expbuf[MAXARGS][256];
 
 static int
 hasprefix(char *text, char *prefix)
@@ -68,13 +76,13 @@ job_refresh(void)
   }
 }
 
-static void
+static int
 job_wait(int pgid)
 {
   int status, pid = waitpg(pgid, &status);
   tcsetpgrp(getpgid());
   if (pid < 0)
-    return;
+    return -1;
   if (status == -2) {
     int slot = job_find(pgid);
     if (slot < 0)
@@ -82,11 +90,12 @@ job_wait(int pgid)
     else
       jobs[slot].stopped = 1;
     fprintf(2, "[%d] stopped\n", pgid);
-  } else {
-    int slot = job_find(pgid);
-    if (slot >= 0)
-      jobs[slot].active = 0;
+    return -2;
   }
+  int slot = job_find(pgid);
+  if (slot >= 0)
+    jobs[slot].active = 0;
+  return status;
 }
 
 struct cmd {
@@ -125,9 +134,18 @@ struct backcmd {
   struct cmd *cmd;
 };
 
+// A && B or A || B: run the right side only when the left side's exit
+// status says so.
+struct logiccmd {
+  int type;
+  struct cmd *left;
+  struct cmd *right;
+};
+
 int fork1(void); // Fork but panics on failure.
 void panic(char *);
 void freeparse(void);
+static void expandstatus(char *, char *, int);
 struct cmd *parsecmd(char *);
 void runcmd(struct cmd *) __attribute__((noreturn));
 
@@ -135,10 +153,11 @@ void runcmd(struct cmd *) __attribute__((noreturn));
 void
 runcmd(struct cmd *cmd)
 {
-  int p[2];
+  int p[2], st, i;
   struct backcmd *bcmd;
   struct execcmd *ecmd;
   struct listcmd *lcmd;
+  struct logiccmd *acmd;
   struct pipecmd *pcmd;
   struct redircmd *rcmd;
 
@@ -153,6 +172,18 @@ runcmd(struct cmd *cmd)
     ecmd = (struct execcmd *)cmd;
     if (ecmd->argv[0] == 0)
       exit(1);
+    // Substitute "$?" now, not when the line was parsed: in
+    // "a; echo $?" the right side must see what a just exited with.
+    for (i = 0; ecmd->argv[i]; i++) {
+      char *p = ecmd->argv[i];
+
+      while (*p && !(p[0] == '$' && p[1] == '?'))
+        p++;
+      if (*p) {
+        expandstatus(ecmd->argv[i], expbuf[i], sizeof(expbuf[i]));
+        ecmd->argv[i] = expbuf[i];
+      }
+    }
     exec(ecmd->argv[0], ecmd->argv);
     // A bare name is first tried as given, relative to the working
     // directory, and then as a program in the root directory.  Names that
@@ -169,7 +200,7 @@ runcmd(struct cmd *cmd)
       }
     }
     fprintf(2, "exec %s failed\n", ecmd->argv[0]);
-    break;
+    exit(127);
 
   case REDIR:
     rcmd = (struct redircmd *)cmd;
@@ -187,12 +218,16 @@ runcmd(struct cmd *cmd)
       runcmd(lcmd->left);
     // A caught/ignored signal (including SIGCONT) may interrupt wait.
     // This child is known to exist, so keep waiting until it is reaped.
-    while (wait(0) < 0)
+    st = 0;
+    while (wait(&st) < 0)
       ;
+    laststatus = st;
     runcmd(lcmd->right);
     break;
 
-  case PIPE:
+  case PIPE: {
+    int right, pid, s;
+
     pcmd = (struct pipecmd *)cmd;
     if (pipe(p) < 0)
       panic("pipe");
@@ -203,7 +238,8 @@ runcmd(struct cmd *cmd)
       close(p[1]);
       runcmd(pcmd->left);
     }
-    if (fork1() == 0) {
+    right = fork1();
+    if (right == 0) {
       close(0);
       dup(p[0]);
       close(p[0]);
@@ -212,10 +248,32 @@ runcmd(struct cmd *cmd)
     }
     close(p[0]);
     close(p[1]);
-    for (int i = 0; i < 2; i++)
-      while (wait(0) < 0)
-        ;
-    break;
+    // Reap both; as in any shell, the rightmost command decides the
+    // pipeline's status.
+    st = 0;
+    for (int k = 0; k < 2; k++) {
+      s = 0;
+      do
+        pid = wait(&s);
+      while (pid < 0);
+      if (pid == right)
+        st = s;
+    }
+    exit(st);
+  }
+
+  case AND:
+  case OR:
+    acmd = (struct logiccmd *)cmd;
+    if (fork1() == 0)
+      runcmd(acmd->left);
+    st = 0;
+    while (wait(&st) < 0)
+      ;
+    laststatus = st;
+    if ((cmd->type == AND && st == 0) || (cmd->type == OR && st != 0))
+      runcmd(acmd->right);
+    exit(st);
 
   case BACK:
     bcmd = (struct backcmd *)cmd;
@@ -246,6 +304,37 @@ getcmd(char *buf, int nbuf)
   }
   buf[i] = 0;
   return 0;
+}
+
+// Replace every "$?" with the last exit status.  This shell has no
+// quoting, so the substitution also happens inside what would otherwise
+// be quotes; that is the documented behaviour, not an accident.
+static void
+expandstatus(char *in, char *out, int max)
+{
+  char num[12];
+  int i = 0, n, v;
+
+  while (*in && i + 1 < max) {
+    if (in[0] == '$' && in[1] == '?') {
+      v = laststatus;
+      n = 0;
+      if (v < 0) {
+        out[i++] = '-';
+        v = -v;
+      }
+      do {
+        num[n++] = '0' + v % 10;
+        v /= 10;
+      } while (v > 0 && n < (int)sizeof(num));
+      while (n > 0 && i + 1 < max)
+        out[i++] = num[--n];
+      in += 2;
+      continue;
+    }
+    out[i++] = *in++;
+  }
+  out[i] = 0;
 }
 
 int
@@ -280,8 +369,12 @@ main(void)
     if (cmd[0] == 'c' && cmd[1] == 'd' && cmd[2] == ' ') {
       // Chdir must be called by the parent, not the child.
       cmd[strlen(cmd) - 1] = 0; // chop \n
-      if (chdir(cmd + 3) < 0)
+      if (chdir(cmd + 3) < 0) {
         fprintf(2, "cannot cd %s\n", cmd + 3);
+        laststatus = 1;
+      } else {
+        laststatus = 0;
+      }
     } else if (hasprefix(cmd, "jobs") &&
                (cmd[4] == '\n' || cmd[4] == 0 || cmd[4] == ' ')) {
       for (int i = 0; i < MAXJOBS; i++)
@@ -331,7 +424,9 @@ main(void)
         printf("[%d] %d\n", pid, pid);
       } else {
         tcsetpgrp(pid);
-        job_wait(pid);
+        int s = job_wait(pid);
+        if (s >= 0)
+          laststatus = s;
       }
     }
   }
@@ -466,6 +561,20 @@ backcmd(struct cmd *subcmd)
   cmd->cmd = subcmd;
   return (struct cmd *)cmd;
 }
+
+struct cmd *
+logiccmd(int type, struct cmd *left, struct cmd *right)
+{
+  struct logiccmd *cmd;
+
+  cmd = alloccmd(sizeof(*cmd));
+  if (cmd == 0)
+    return 0;
+  cmd->type = type;
+  cmd->left = left;
+  cmd->right = right;
+  return (struct cmd *)cmd;
+}
 //PAGEBREAK!
 // Parsing
 
@@ -530,6 +639,7 @@ peek(char **ps, char *es, char *toks)
 }
 
 struct cmd *parseline(char **, char *);
+struct cmd *parseandor(char **, char *);
 struct cmd *parsepipe(char **, char *);
 struct cmd *parseexec(char **, char *);
 struct cmd *nulterminate(struct cmd *);
@@ -559,7 +669,7 @@ parseline(char **ps, char *es)
 {
   struct cmd *cmd;
 
-  cmd = parsepipe(ps, es);
+  cmd = parseandor(ps, es);
   while (!parsefailed && peek(ps, es, "&")) {
     gettoken(ps, es, 0, 0);
     cmd = backcmd(cmd);
@@ -571,6 +681,33 @@ parseline(char **ps, char *es)
   return cmd;
 }
 
+// && and || bind tighter than ; and & and looser than |; left-associative.
+struct cmd *
+parseandor(char **ps, char *es)
+{
+  struct cmd *cmd;
+  char *s;
+  int op;
+
+  cmd = parsepipe(ps, es);
+  while (!parsefailed) {
+    s = *ps;
+    while (s < es && strchr(whitespace, *s))
+      s++;
+    if (s + 1 >= es)
+      break;
+    if (s[0] == '&' && s[1] == '&')
+      op = AND;
+    else if (s[0] == '|' && s[1] == '|')
+      op = OR;
+    else
+      break;
+    *ps = s + 2;
+    cmd = logiccmd(op, cmd, parsepipe(ps, es));
+  }
+  return cmd;
+}
+
 struct cmd *
 parsepipe(char **ps, char *es)
 {
@@ -578,6 +715,9 @@ parsepipe(char **ps, char *es)
 
   cmd = parseexec(ps, es);
   if (!parsefailed && peek(ps, es, "|")) {
+    // "||" belongs to parseandor: do not eat its first bar as a pipe.
+    if ((*ps)[1] == '|')
+      return cmd;
     gettoken(ps, es, 0, 0);
     cmd = pipecmd(cmd, parsepipe(ps, es));
   }
@@ -670,6 +810,7 @@ nulterminate(struct cmd *cmd)
   struct backcmd *bcmd;
   struct execcmd *ecmd;
   struct listcmd *lcmd;
+  struct logiccmd *acmd;
   struct pipecmd *pcmd;
   struct redircmd *rcmd;
 
@@ -699,6 +840,13 @@ nulterminate(struct cmd *cmd)
     lcmd = (struct listcmd *)cmd;
     nulterminate(lcmd->left);
     nulterminate(lcmd->right);
+    break;
+
+  case AND:
+  case OR:
+    acmd = (struct logiccmd *)cmd;
+    nulterminate(acmd->left);
+    nulterminate(acmd->right);
     break;
 
   case BACK:

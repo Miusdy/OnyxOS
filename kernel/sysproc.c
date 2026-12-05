@@ -8,6 +8,7 @@
 #include "vm.h"
 #include "sysinfo.h"
 #include "psinfo.h"
+#include "fail.h"
 
 uint64
 sys_exit(void)
@@ -428,4 +429,18 @@ sys_profdump(void)
   argaddr(0, &buf);
   argint(1, &max);
   return profdump(buf, max);
+}
+
+uint64
+sys_failctl(void)
+{
+  char name[FAILNAME];
+  int skip, times, flags;
+
+  if (argstr(0, name, FAILNAME) < 0)
+    return -1;
+  argint(1, &skip);
+  argint(2, &times);
+  argint(3, &flags);
+  return failctl(name, skip, times, flags);
 }

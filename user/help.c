@@ -144,6 +144,9 @@ static struct entry cmds[] = {
   {"self-checks", "proftest", "",
    "sampling profiler self-check",
    "Verifies the user/kernel split, stop semantics and clearing.", 1},
+  {"self-checks", "failtest", "",
+   "fault injection self-check",
+   "Injects kalloc, vmfault and copyout failures and checks recovery.", 1},
 
   {"self-checks", "fslimit", "[n]",
    "check the directory and capacity limits, and that they fail cleanly",

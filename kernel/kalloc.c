@@ -193,6 +193,9 @@ kalloc(void)
   struct run *r;
   int i;
 
+  if (fail_hit("kalloc"))
+    return 0;
+
   acquire(&kmem.lock);
   r = kmem.freelist;
   if (r) {

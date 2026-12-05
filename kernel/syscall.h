@@ -58,3 +58,5 @@
 #define SYS_profdump 53
 
 #define SYS_rename 54
+
+#define SYS_failctl 55

@@ -24,6 +24,7 @@ int unlink(const char *);
 int fstat(int fd, struct stat *);
 int link(const char *, const char *);
 int rename(const char *, const char *);
+int failctl(const char *, int, int, int);
 int mkdir(const char *);
 int chdir(const char *);
 int dup(int);

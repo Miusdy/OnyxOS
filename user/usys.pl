@@ -80,3 +80,5 @@ entry("profctl");
 entry("profdump");
 
 entry("rename");
+
+entry("failctl");

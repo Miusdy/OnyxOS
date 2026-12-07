@@ -182,6 +182,7 @@ def jobs(q):
             # nothing else may write to it: fg installs the job as the
             # terminal's foreground group before resuming it, so a refresh
             # seen after fg proves a ^C sent now reaches the job.
+            command(q, "/echo prior-success")
             start = len(q.output)
             q.cmd(program + "\n")
             expect(q, start, r"timer ticks, 1 tick = 100 ms\)\n")
@@ -190,12 +191,17 @@ def jobs(q):
             output = expect(q, start, r"\$ \Z")
             pg = int(re.search(r"\[(\d+)\] stopped$", output, re.M)[1])
             stopped(q, pg)
+            output = command(q, "/echo $?")
+            assert "\n0\n" in output, output
             start = len(q.output)
             q.cmd(f"fg {pg}\n")
             expect(q, start, r"timer ticks, 1 tick = 100 ms\)\n")
             start = len(q.output)
             q.cmd(b"\x03")
             expect(q, start, r"\$ \Z")
+            if program == "top":
+                output = command(q, "/echo $?")
+                assert "\n-1\n" in output, output
             output = gone(q, pg)
             assert f"[{bg}] running" in output, output
             assert shell_info(q)[0] == pid
@@ -242,6 +248,18 @@ def status(q):
     # A failed builtin sets $? for the next line.
     command(q, "cd /no-such-dir")
     assert "\n1\n" in command(q, "/echo $?"), "cd failure not 1"
+
+    # SIGINT terminates the foreground process with -1. Wait for its
+    # first refresh before sending Ctrl-C, then query the next prompt.
+    command(q, "/echo prior-success")
+    start = len(q.output)
+    q.cmd("/top\n")
+    expect(q, start, r"timer ticks, 1 tick = 100 ms\)\n")
+    start = len(q.output)
+    q.cmd(b"\x03")
+    expect(q, start, r"\$ \Z")
+    output = command(q, "/echo $?")
+    assert "\n-1\n" in output, output
 
     # The rightmost command decides a pipeline's status.
     assert "\n0\n" in command(q, "/nope | /wc; /echo $?"), "pipe status"

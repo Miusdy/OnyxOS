@@ -206,6 +206,8 @@ DevLink 说明：
 
 语法错误只报告错误并返回提示符，保留当前登录身份、工作目录和作业表；每行解析分配在失败或 fork 后回收。前台命令及管道可通过 Ctrl-Z 停止，再使用 `jobs`、`bg PGID`、`fg PGID` 管理；默认停止/继续保留阻塞管道 I/O，其他可投递信号可使阻塞读返回 -1 或部分写返回已传输字节数。
 
+`$?` 保留最近一次已退出的前台命令状态（包括用 `fg` 恢复的命令）；例如用 Ctrl-C 终止命令后为 `-1`。仅暂停作业或在后台运行命令不会更新此值。
+
 ### 新增系统调用
 
 编号定义在 `kernel/syscall.h`，分发表在 `kernel/syscall.c`，实现在 `kernel/sysproc.c`、`kernel/sysfile.c` 和 `kernel/mmap.c`，用户桩由 `user/usys.pl` 生成。

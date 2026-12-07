@@ -76,13 +76,13 @@ job_refresh(void)
   }
 }
 
-static int
+static void
 job_wait(int pgid)
 {
   int status, pid = waitpg(pgid, &status);
   tcsetpgrp(getpgid());
   if (pid < 0)
-    return -1;
+    return;
   if (status == -2) {
     int slot = job_find(pgid);
     if (slot < 0)
@@ -90,12 +90,13 @@ job_wait(int pgid)
     else
       jobs[slot].stopped = 1;
     fprintf(2, "[%d] stopped\n", pgid);
-    return -2;
+    return;
   }
   int slot = job_find(pgid);
   if (slot >= 0)
     jobs[slot].active = 0;
-  return status;
+  // waitpg succeeded; a negative status such as -1 is still an exit.
+  laststatus = status;
 }
 
 struct cmd {
@@ -313,15 +314,16 @@ static void
 expandstatus(char *in, char *out, int max)
 {
   char num[12];
-  int i = 0, n, v;
+  int i = 0, n;
+  uint v;
 
   while (*in && i + 1 < max) {
     if (in[0] == '$' && in[1] == '?') {
-      v = laststatus;
+      v = (uint)laststatus;
       n = 0;
-      if (v < 0) {
+      if (laststatus < 0) {
         out[i++] = '-';
-        v = -v;
+        v = 0U - v;
       }
       do {
         num[n++] = '0' + v % 10;
@@ -424,9 +426,7 @@ main(void)
         printf("[%d] %d\n", pid, pid);
       } else {
         tcsetpgrp(pid);
-        int s = job_wait(pid);
-        if (s >= 0)
-          laststatus = s;
+        job_wait(pid);
       }
     }
   }

@@ -182,6 +182,7 @@ def jobs(q):
             # nothing else may write to it: fg installs the job as the
             # terminal's foreground group before resuming it, so a refresh
             # seen after fg proves a ^C sent now reaches the job.
+            command(q, "/echo prior-success")
             start = len(q.output)
             q.cmd(program + "\n")
             expect(q, start, r"timer ticks, 1 tick = 100 ms\)\n")
@@ -190,12 +191,17 @@ def jobs(q):
             output = expect(q, start, r"\$ \Z")
             pg = int(re.search(r"\[(\d+)\] stopped$", output, re.M)[1])
             stopped(q, pg)
+            output = command(q, "/echo $?")
+            assert "\n0\n" in output, output
             start = len(q.output)
             q.cmd(f"fg {pg}\n")
             expect(q, start, r"timer ticks, 1 tick = 100 ms\)\n")
             start = len(q.output)
             q.cmd(b"\x03")
             expect(q, start, r"\$ \Z")
+            if program == "top":
+                output = command(q, "/echo $?")
+                assert "\n130\n" in output, output
             output = gone(q, pg)
             assert f"[{bg}] running" in output, output
             assert shell_info(q)[0] == pid
@@ -219,11 +225,50 @@ def jobs(q):
     command_async(q, f"kill {bg}")
 
 
+def status(q):
+    # && and || short-circuit on the left side's exit status.
+    output = command(q, "/echo left && /echo right")
+    assert "\nleft\n" in output and "\nright\n" in output, output
+
+    output = command(q, "/nope && /echo skipped")
+    assert "exec /nope failed" in output, output
+    assert "\nskipped\n" not in output, output
+
+    output = command(q, "/nope || /echo recovered")
+    assert "\nrecovered\n" in output, output
+
+    output = command(q, "/echo done || /echo skipped")
+    assert "\nskipped\n" not in output, output
+
+    # $? is the status of the command just finished on the same line; exec
+    # failure must be 127, not 0.
+    assert "\n127\n" in command(q, "/nope; /echo $?"), "exec failure not 127"
+    assert "\n0\n" in command(q, "/echo hi; /echo $?"), "success not 0"
+
+    # A failed builtin sets $? for the next line.
+    command(q, "cd /no-such-dir")
+    assert "\n1\n" in command(q, "/echo $?"), "cd failure not 1"
+
+    # A completed foreground command can return -1. Seed the shell
+    # with a success so retaining the prior status cannot pass.
+    command(q, "/echo prior-success")
+    command(q, "/sigtest --exit-minus-one")
+    output = command(q, "/echo $?")
+    assert "\n-1\n" in output, output
+
+    # The rightmost command decides a pipeline's status.
+    assert "\n0\n" in command(q, "/nope | /wc; /echo $?"), "pipe status"
+
+    # | binds tighter than &&: the pipeline runs, then the test decides.
+    output = command(q, "/ls / | /grep sh && /echo hit")
+    assert "\nhit\n" in output, output
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cpus", type=int, choices=(1, 3), default=int(os.environ.get("CPUS", "3")))
     cases = {"syntax": syntax, "memory": memory, "append": append, "jobs": jobs,
-             "lookup": lookup, "sleep": sleep_command}
+             "lookup": lookup, "sleep": sleep_command, "status": status}
     parser.add_argument("--case", choices=cases)
     args = parser.parse_args()
     h.config.cpus = args.cpus

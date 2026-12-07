@@ -107,8 +107,12 @@ bad:
 }
 
 int
-main(void)
+main(int argc, char **argv)
 {
+  // A deterministic signed exit status for the shell regression.
+  if (argc == 2 && strcmp(argv[1], "--exit-minus-one") == 0)
+    exit(-1);
+
   int child, status;
   uint mask = 1U << SIGTERM;
   uint64 invalid[] = {MAXVA - 1, MAXVA, MAXVA + PGSIZE, (uint64)-3,

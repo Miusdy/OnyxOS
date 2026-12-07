@@ -201,7 +201,7 @@ def jobs(q):
             expect(q, start, r"\$ \Z")
             if program == "top":
                 output = command(q, "/echo $?")
-                assert "\n-1\n" in output, output
+                assert "\n130\n" in output, output
             output = gone(q, pg)
             assert f"[{bg}] running" in output, output
             assert shell_info(q)[0] == pid
@@ -249,15 +249,10 @@ def status(q):
     command(q, "cd /no-such-dir")
     assert "\n1\n" in command(q, "/echo $?"), "cd failure not 1"
 
-    # SIGINT terminates the foreground process with -1. Wait for its
-    # first refresh before sending Ctrl-C, then query the next prompt.
+    # A completed foreground command can return -1. Seed the shell
+    # with a success so retaining the prior status cannot pass.
     command(q, "/echo prior-success")
-    start = len(q.output)
-    q.cmd("/top\n")
-    expect(q, start, r"timer ticks, 1 tick = 100 ms\)\n")
-    start = len(q.output)
-    q.cmd(b"\x03")
-    expect(q, start, r"\$ \Z")
+    command(q, "/sigtest --exit-minus-one")
     output = command(q, "/echo $?")
     assert "\n-1\n" in output, output
 

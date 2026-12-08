@@ -27,6 +27,9 @@ static struct job jobs[MAXJOBS];
 // Exit status of the last command, visible as $?.
 static int laststatus;
 
+// 0 when commands come from a file: a script must not print prompts.
+static int interactive = 1;
+
 // Expanded argument buffers: one per argv slot, alive for the exec.
 static char expbuf[MAXARGS][256];
 
@@ -290,11 +293,13 @@ getcmd(char *buf, int nbuf)
 {
   int i = 0, n;
   char c;
-  write(2, "$ ", 2);
+  if (interactive)
+    write(2, "$ ", 2);
   while (i + 1 < nbuf) {
     n = read(0, &c, 1);
     if (n < 0) {
-      write(2, "$ ", 2);
+      if (interactive)
+        write(2, "$ ", 2);
       continue;
     }
     if (n == 0)
@@ -340,10 +345,23 @@ expandstatus(char *in, char *out, int max)
 }
 
 int
-main(void)
+main(int argc, char *argv[])
 {
   static char buf[100];
   int fd;
+
+  // "sh FILE" reads commands from FILE: that is what a "#!" line turns
+  // into when the loader runs the interpreter.
+  if (argc > 1) {
+    if ((fd = open(argv[1], O_RDONLY)) < 0) {
+      fprintf(2, "sh: cannot open %s\n", argv[1]);
+      exit(1);
+    }
+    close(0);
+    dup(fd);
+    close(fd);
+    interactive = 0;
+  }
 
   setpgid(0, getpid());
   tcsetpgrp(getpgid());
@@ -367,6 +385,8 @@ main(void)
     while (*cmd == ' ' || *cmd == '\t')
       cmd++;
     if (*cmd == '\n') // is a blank command
+      continue;
+    if (*cmd == '#') // comment, including a script's "#!" line
       continue;
     if (cmd[0] == 'c' && cmd[1] == 'd' && cmd[2] == ' ') {
       // Chdir must be called by the parent, not the child.

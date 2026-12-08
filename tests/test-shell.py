@@ -264,11 +264,30 @@ def status(q):
     assert "\nhit\n" in output, output
 
 
+def script(q):
+    # A file whose first line is "#!" is run by the named interpreter, with
+    # the script path as its argument.  The x bit is checked before the file
+    # is read at all, so a script has to be executable.
+    command(q, "echo #! /sh > /s")
+    command(q, "echo /echo from-script >> /s")
+    command(q, "chmod 755 /s")
+    assert "from-script\n" in command(q, "/s"), "shebang script did not run"
+
+    # The interpreter can be asked directly, which is all the loader does.
+    assert "from-script\n" in command(q, "/sh /s"), "sh FILE failed"
+
+    # Executable, but not an ELF and not a script.
+    command(q, "echo /echo plain > /p")
+    command(q, "chmod 755 /p")
+    assert "exec /p failed" in command(q, "/p"), "non-script file executed"
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cpus", type=int, choices=(1, 3), default=int(os.environ.get("CPUS", "3")))
     cases = {"syntax": syntax, "memory": memory, "append": append, "jobs": jobs,
-             "lookup": lookup, "sleep": sleep_command, "status": status}
+             "lookup": lookup, "sleep": sleep_command, "status": status,
+             "script": script}
     parser.add_argument("--case", choices=cases)
     args = parser.parse_args()
     h.config.cpus = args.cpus

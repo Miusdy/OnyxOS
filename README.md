@@ -48,7 +48,7 @@ OnyxOS/
 
 ### 用户程序（`user/`）
 
-- `sh.c`：Shell，内建 `cd`、`jobs`、`fg PGID`、`bg PGID`、`exit`，支持 `$?` 退出状态与 `&&`/`||` 短路，支持前台/后台进程组。
+- `sh.c`：Shell，内建 `cd`、`jobs`、`fg PGID`、`bg PGID`、`exit`，支持 `$?` 退出状态与 `&&`/`||` 短路，支持前台/后台进程组；`sh FILE` 逐行执行脚本，首行 `#!` 指定解释器。
 - OnyxOS 新增的命令与自检程序：见下方[常用命令](#常用命令)。
 - 镜像内置 **54** 个用户程序，完整清单见 `Makefile` 的 `UPROGS`。
 

@@ -31,14 +31,17 @@ int
 kexec(char *path, char **argv)
 {
   char *s, *last;
-  int i, off;
+  int i, off, depth = 0;
   uint64 argc, sz = 0, sp, ustack[MAXARG], stackbase;
   struct elfhdr elf;
   struct inode *ip;
   struct proghdr ph;
   pagetable_t pagetable = 0, oldpagetable;
   struct proc *p = myproc();
+  char line[MAXPATH], interp[MAXPATH], arg[MAXPATH];
+  char *nargv[MAXARG];
 
+restart:
   begin_op();
 
   // Open the executable file.
@@ -57,6 +60,61 @@ kexec(char *path, char **argv)
   // any class is not a program, and running one has to fail.
   if (!perm_ok(ip, mycred(), ACC_X))
     goto bad;
+
+  // A "#!" line names an interpreter; POSIX leaves nested interpreters
+  // undefined, so one level is all this loader accepts.  A script is much
+  // shorter than an ELF header, so the signature is read on its own: reading
+  // the header first would fail before the "#!" was ever seen.
+  {
+    char sig[2];
+
+    if (readi(ip, 0, (uint64)sig, 0, 2) != 2)
+      goto bad;
+    if (sig[0] == '#' && sig[1] == '!') {
+      int n = readi(ip, 0, (uint64)line, 0, sizeof(line) - 1);
+      char *p, *q;
+      int k, j;
+
+      if (depth >= 1 || n < 2)
+        goto bad;
+      line[n] = 0;
+
+      p = line + 2;
+      while (*p == ' ' || *p == '\t')
+        p++;
+      for (q = interp; *p && *p != ' ' && *p != '\t' && *p != '\n' &&
+                      q < interp + sizeof(interp) - 1;)
+        *q++ = *p++;
+      *q = 0;
+      if (interp[0] == 0)
+        goto bad;
+
+      while (*p == ' ' || *p == '\t')
+        p++;
+      for (q = arg; *p && *p != '\n' && q < arg + sizeof(arg) - 1;)
+        *q++ = *p++;
+      *q = 0;
+
+      // The interpreter gets itself, its optional argument, the script, and
+      // then whatever the caller passed after the script name.
+      k = 0;
+      nargv[k++] = interp;
+      if (arg[0])
+        nargv[k++] = arg;
+      nargv[k++] = path;
+      for (j = 1; argv[j] && k < MAXARG - 1; j++)
+        nargv[k++] = argv[j];
+      nargv[k] = 0;
+
+      iunlockput(ip);
+      end_op();
+      ip = 0;
+      path = interp;
+      argv = nargv;
+      depth++;
+      goto restart;
+    }
+  }
 
   // Read the ELF header.
   if (readi(ip, 0, (uint64)&elf, 0, sizeof(elf)) != sizeof(elf))

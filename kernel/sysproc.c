@@ -444,3 +444,23 @@ sys_failctl(void)
   argint(3, &flags);
   return failctl(name, skip, times, flags);
 }
+
+// Set the file creation mask and return the previous one.  Only the low
+// nine bits mean anything, so anything outside 0..0777 is refused and
+// leaves the mask as it was.  No other process can change this one, and
+// the caller cannot be running on two harts at once, so the field is
+// read and written without the process lock -- the same reasoning that
+// lets mycred() read uid and gid unlocked.
+uint64
+sys_umask(void)
+{
+  struct proc *p = myproc();
+  int mask, old;
+
+  argint(0, &mask);
+  if (mask < 0 || mask > 0777)
+    return -1;
+  old = p->umask;
+  p->umask = mask;
+  return old;
+}

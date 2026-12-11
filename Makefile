@@ -330,6 +330,7 @@ test:
 test-common: $K/kernel fs.img
 	$(PYTHON) tests/test-harness.py
 	$(PYTHON) tests/test-auth.py
+	$(PYTHON) tests/test-syscalls.py
 	$(PYTHON) tests/test-tools.py --qemu
 
 test-guest: $K/kernel fs.img

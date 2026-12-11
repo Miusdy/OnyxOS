@@ -478,7 +478,15 @@ create(char *path, short type, short major, short minor, struct cred cred,
   // the permission checks that read these fields come next.
   ip->uid = myproc()->uid;
   ip->gid = myproc()->gid;
-  ip->mode = (type == T_DIR) ? MODE_DIR : MODE_FILE;
+  // The creation mask clears bits from the mode of new files and
+  // directories, root included: the file is never created wide open and
+  // tightened afterwards, so there is no window in which it is more
+  // accessible than the caller asked for.  Device nodes keep the mode
+  // they have always had.
+  if (type == T_DEVICE)
+    ip->mode = MODE_FILE;
+  else
+    ip->mode = ((type == T_DIR) ? MODE_DIR : MODE_FILE) & ~myproc()->umask;
   iupdate(ip);
 
   if (type == T_DIR) { // Create . and .. entries.

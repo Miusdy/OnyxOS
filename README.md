@@ -48,7 +48,7 @@ OnyxOS/
 
 ### 用户程序（`user/`）
 
-- `sh.c`：Shell，内建 `cd`、`jobs`、`fg PGID`、`bg PGID`、`exit`，支持 `$?` 退出状态与 `&&`/`||` 短路，支持前台/后台进程组。
+- `sh.c`：Shell，内建 `cd`、`jobs`、`fg PGID`、`bg PGID`、`umask [OCTAL]`、`exit`，支持 `$?` 退出状态与 `&&`/`||` 短路，支持前台/后台进程组。
 - OnyxOS 新增的命令与自检程序：见下方[常用命令](#常用命令)。
 - 镜像内置 **60** 个用户程序，完整清单见 `Makefile` 的 `UPROGS`。
 
@@ -112,6 +112,7 @@ QEMU 默认参数为 `-m 128M -smp 3`，可用 `make qemu CPUS=1` 改变 hart �
 | `true` / `false` | 什么都不做，分别以 0 和 1 退出，给 `&&`、`||` 提供稳定输入 |
 | `pwd` | 打印当前目录的绝对路径；没有 `getcwd`，由目录身份逐层还原，失败时返回 1 |
 | `cp source dest` | 复制普通文件到尚不存在的名称；目标已存在时拒绝，且不改动它 |
+| `umask [OCTAL]` | Shell 内建：显示或设置文件创建掩码；必须单独一行，外部程序改不了父 Shell 的掩码 |
 | `cputest` / `waitxtest` | CPU 时间统计与子进程账目回收自检 |
 | `priotest` | 调度优先级与老化自检 |
 | `kmemtest` | 分配器会计与泄漏自检 |
@@ -204,6 +205,7 @@ DevLink 说明：
 | 采样剖析（1 tick = 100 ms） | `profctl()` / `profdump()` → `prof` / `proftest` |
 | 宿主镜像工具与符号化 | `tools/onyxfs.py`（`ls`/`cat`/`stat`/`fsck`/`put`）、`tools/symbolize.py` → `tests/test-tools.py` |
 | 排他创建与文件复制 | `open(O_CREATE \| O_EXCL)` → `cp` |
+| 进程级创建掩码 | `umask()` → Shell 内建 `umask` |
 
 ### Shell 重定向与错误处理
 
@@ -266,6 +268,7 @@ DevLink 说明：
 | 53 | `SYS_profdump` | `int profdump(struct prof_rec *buf, int max)` |
 | 54 | `SYS_rename` | `int rename(const char *oldpath, const char *newpath)` |
 | 55 | `SYS_failctl` | `int failctl(const char *name, int skip, int times, int flags)` |
+| 56 | `SYS_umask` | `int umask(int mask)` |
 
 ### 虚拟内存映射用法
 
@@ -364,6 +367,7 @@ make test  # 顺序运行公共测试、Linux CI 对应的单核和三核客户�
 - **脚本只解析一层 `#!`**：解释器必须是绝对路径，首行只能带一个可选参数，首行上限 128 字节、参数上限 64 字节；解释器本身是脚本时 `exec` 失败。脚本必须对调用者可执行。`sh` 的脚本模式不向脚本传递参数，也没有变量、引号和通配符。
 - **`/etc/rc` 每次启动只执行一次**：由 `init` 用 `sh` 解释，因此不依赖 `#!`；失败只打印一行，不阻塞登录，也不会在每次重新登录时重跑。
 - **退出状态约定只覆盖部分命令**：`mkdir`、`rm`、`ls`、`echo`、`cat`、`true`、`false`、`pwd`、`cp` 遵循 0/1/2 约定，其余命令（如 `chmod`、`mv`、`wc`、`grep`）仍沿用各自的旧状态。`ls` 的输出失败不参与退出状态。
+- **`umask` 的边界**：只作用于新建 inode 的模式初始化（新文件 `0644 & ~mask`、新目录 `0755 & ~mask`），打开已有文件、`chmod` 与 `mkfs` 预置文件不受影响；设备节点保持原有模式；root 也受自己掩码约束；默认登录策略仍是 0。掩码为 `0777` 时，inode 会被创建，随后 `open` 因权限检查失败，留下一个没有任何权限位的文件。Shell 内建 `umask` 必须单独占一行。
 - **`O_EXCL` 与 `cp` 的边界**：`O_EXCL` 只在与 `O_CREATE` 组合时有效，单独使用返回 `-1`；判定在父目录锁内完成，已存在的普通文件、目录、设备或硬链接（包括 14 字节截断形成的别名）都被拒绝，且不会被打开、截断或追加。排他创建不保证整个 `open` 失败无副作用：inode 建好之后若因 fd 或 file 表耗尽而失败，会留下一个空文件。`cp` 只复制普通文件，不覆盖、不递归、不推断目录目标、不保留权限与时间戳；失败时目标可能保留部分内容，它不会替调用者删除这个名称。
 - **`pwd` 没有 `getcwd` 可用**：它用 `.` 与各级父目录的 `(dev, ino)` 逐层还原路径，不改变工作目录。工作目录已被删除、父目录不可读或不可进入、目录项读取出错、路径超过 `MAXPATH`（128 字节）或层级深到无法用相对路径回到根（约 42 层）时，它打印诊断并返回 1，不会输出猜测或截断的路径。目录可搜索但不可读时 `chdir` 能成功而 `pwd` 会失败。
 

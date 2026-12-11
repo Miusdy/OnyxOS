@@ -114,6 +114,10 @@ struct proc {
   // because nothing here needs more than 65535 of either.
   ushort uid; // 0 is the privileged identity
   ushort gid; // primary group; see ksetgid()
+  // File creation mask (batch 24): bits cleared from the mode of every
+  // new file and directory.  0 is the historical default.  Only the
+  // process itself can change it, so it is read without the lock.
+  ushort umask;
   uint pending;
   uint sigmask;
   uint64 sighandlers[NSIG + 1];

@@ -82,3 +82,5 @@ entry("profdump");
 entry("rename");
 
 entry("failctl");
+
+entry("umask");

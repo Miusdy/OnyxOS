@@ -90,6 +90,7 @@ extern uint64 sys_profctl(void);
 extern uint64 sys_profdump(void);
 extern uint64 sys_rename(void);
 extern uint64 sys_failctl(void);
+extern uint64 sys_umask(void);
 
 // Prototypes for the functions that handle system calls.
 extern uint64 sys_fork(void);
@@ -189,6 +190,7 @@ static uint64 (*syscalls[])(void) = {
   [SYS_profdump] = sys_profdump,
   [SYS_rename] = sys_rename,
   [SYS_failctl] = sys_failctl,
+  [SYS_umask]   = sys_umask,
   // clang-format on
 };
 

@@ -4,7 +4,7 @@ OnyxOS 是基于 xv6-riscv 的 64 位 RISC-V 操作系统。阶段按能力验�
 
 ## 开发进度
 
-以主线 `975e3a2` 为基准，阶段一至四已完成。批次 14–19 已交付宿主工具、trace、check、DevLink、采样剖析与故障注入。批次 20 已交付 sleep、命令查找、rename/mv、Shell 条件执行与退出状态、shebang 和启动脚本。阶段五已完成整体验收，见[阶段五整体验收](#stage5-validation)。批次 21 已交付命令退出状态与输出错误（基础功能 A），批次 22 已交付用户态 `pwd`（基础功能 B），批次 23 已交付 `O_EXCL` 与最小 `cp`（基础功能 C），后续批次见[未完成部分实施计划](next-plan.md)。
+以主线 `975e3a2` 为基准，阶段一至四已完成。批次 14–19 已交付宿主工具、trace、check、DevLink、采样剖析与故障注入。批次 20 已交付 sleep、命令查找、rename/mv、Shell 条件执行与退出状态、shebang 和启动脚本。阶段五已完成整体验收，见[阶段五整体验收](#stage5-validation)。批次 21 已交付命令退出状态与输出错误（基础功能 A），批次 22 已交付用户态 `pwd`（基础功能 B），批次 23 已交付 `O_EXCL` 与最小 `cp`（基础功能 C），批次 24 已交付 `umask`（基础功能 D），后续批次见[未完成部分实施计划](next-plan.md)。
 
 构建入口和功能概览见[项目首页](../README.md)，开发环境、格式与提交要求见[贡献约定](../AGENTS.md)。下文验收结果对应各自记录的版本，计划章节中的命令和接口可能尚未实现。
 
@@ -1368,6 +1368,64 @@ PR 的 Linux 单核与三核作业两次在 `mmaptest` 处失败：写最大文�
 - `cp` 不是原子复制：大文件跨多个日志事务，断电不保证完整；源文件并发修改时不提供快照。
 - 不支持覆盖、递归、目录目标推断、权限与时间戳保留。
 - `O_EXCL` 只对 `open` 有效，`mkdir` 与 `mknod` 不接受这个标志。
+
+##### 批次 24 — `umask`（基础功能 D）
+
+**问题**：新文件固定 0644、新目录固定 0755，进程无法在创建时预先收紧权限；共享目录里只能“先公开创建、再 `chmod`”，中间存在一段权限窗口。
+
+**交付**
+
+| 文件 | 内容 |
+| --- | --- |
+| `kernel/syscall.h`、`kernel/syscall.c` | 新增 `SYS_umask`（56）并登记分发 |
+| `kernel/sysproc.c` | `sys_umask()`：设置掩码并返回旧值；负数或超出 `0777` 返回 -1 且不改变状态 |
+| `kernel/proc.h`、`kernel/proc.c` | `struct proc` 增加 `umask` 字段：分配时置 0、fork 继承、槽位回收时清零；exec 保留 |
+| `kernel/sysfile.c` | 新 inode 的模式按 `0644 & ~mask`、`0755 & ~mask` 初始化；设备节点保持原有模式 |
+| `user/usys.pl`、`user/user.h` | 用户态桩与声明 |
+| `user/sh.c` | 内建 `umask`：无参数显示当前值，带八进制参数设置；非法值报错并返回 2 |
+| `tests/test-syscalls.py`、`Makefile` | 新增宿主测试：头文件、分发表与用户态桩三处的系统调用清单必须一致；纳入 `test-common` |
+| `tests/test-shell.py`、`tests/test-stage3.py` | `umask` 用例，以及非 root 会话下的权限断言 |
+| `README.md`、`USER_GUIDE.md`、`docs/README.md`、`docs/next-plan.md` | 行为、限制、批次记录与计划状态 |
+
+**设计取舍**
+
+1. **只在新 inode 初始化时应用。** 打开已有文件、`chmod`、`mkfs` 预置文件都不受影响，磁盘格式不变。
+2. **保持现有默认值。** 掩码作用于 0644 与 0755，而不是 POSIX 的 0666 与 0777，因此 `umask 0` 的行为与改动前完全一致。
+3. **root 也受自己掩码约束。** 模式在 `create()` 里一次定好，不存在“先公开创建再收紧”的窗口。
+4. **设备节点保持原模式。** `mknod` 仍按既有契约创建，只有普通文件与目录受掩码影响。
+5. **fork 继承、exec 保留、槽位回收清零。** 子进程不会比父进程更宽松，复用进程槽时不会带上旧掩码。
+6. **掩码只有进程自己能改。** 没有跨进程修改掩码的系统调用，调用者也不会同时跑在两个 hart 上，所以字段的读写不加进程锁，与 `mycred()` 读 uid/gid 同理。
+7. **Shell 内建在父进程执行。** 外部程序改不了父 Shell 的掩码；显示当前值时用启动时 `umask(0)` 读回再设回的本地副本，此时还没有子进程。
+8. **登记完整性由宿主测试守护。** 新增系统调用要在头文件、分发表和用户态桩三处同步登记，漏掉一处只会在运行时暴露，因此用 `tests/test-syscalls.py` 比较三份清单。
+
+**验收结果**
+
+环境：macOS 27.2.1（arm64）、QEMU 11.1.4、riscv64-elf-gcc 16.2.0、Python 3.12.16、clang-format 21.1.8。
+
+| 命令 | 结果 |
+| --- | --- |
+| `make fmt && git diff --exit-code` | 无差异 |
+| `make test` | 退出码 0 |
+| `test-harness.py` / `test-auth.py` / `test-syscalls.py` / `test-tools.py --qemu` | 21 / 1 / 5 / 38 项通过 |
+| `test-stage3.py`（单核 / 三核） | 2/2，含新增的掩码断言 |
+| `test-shell.py`（单核 / 三核） | 12/12，新增 `umask` 用例 |
+| `test-xv6.py dedicated`（单核 / 三核） | 18/18 |
+| `test-devlink.py`（单核 / 三核） | 8/8 |
+| `test-xv6.py usertests`（单核 / 三核） | `ALL TESTS PASSED`，125.0 s / 125.9 s |
+| `test-xv6.py crash`（单核 / 三核） | PASS，5.4 s / 5.5 s |
+| 镜像 | `mkfs` 分配 2825 块（批次 23 之后 2813 块，`sh` 的内建增加约 12 块）；启动后 `df` 为 2828/3200 块（余 372）、inode 73/200 |
+
+`umask` 用例覆盖：默认 0、022 不改变 0644、077 让新文件变 0600、新目录变 0700、子进程继承、脚本里的掩码不影响父 Shell、非法值不改变状态且返回 2、已有文件与 `chmod` 不受影响。`test-stage3.py` 在 alice 会话验证非 root 身份同样受掩码约束、掩码 0777 时留下无权限位的文件，并确认 bob 读不到 alice 用 077 建的文件。
+
+未执行：Linux CI 的单核/三核矩阵与 macOS CI 构建，合并前以 PR 的 CI 结果为准。
+
+**限制**
+
+- 掩码为 `0777` 时，inode 会被创建，随后的 `open` 因权限检查失败，留下一个没有任何权限位的文件；这一行为已在测试中固定。
+- 只影响新建的 inode：已有文件、`chmod`、`mkfs` 预置文件与设备节点都不受掩码影响。
+- 没有按用户或登录设置的默认掩码，登录后仍是 0。
+- Shell 内建必须单独占一行；`umask 077; cmd` 这样的写法不会生效。
+- 镜像余量已经很薄：`sh` 增大后 macOS 只剩 372 块，Linux 构建再多约 95 块，而 `mmaptest` 需要约 270 个空闲数据块。批次 25 的 Shell 改动动手前必须先复核 `df`。
 
 <a id="functional-fixes-2026-10-05"></a>
 

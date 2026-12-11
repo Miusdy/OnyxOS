@@ -40,6 +40,9 @@ int setgid(int);
 // File ownership.  chmod() takes the low nine permission bits; only the
 // owner or uid 0 may call it, and only uid 0 may call chown().
 int chmod(const char *, int);
+// File creation mask: sets the mask and returns the previous one.  Only the
+// low nine bits are meaningful; anything outside 0..0777 is refused.
+int umask(int);
 int chown(const char *, int, int);
 int ttyecho(int); // root-only password input echo control
 char *sys_sbrk(int, int);

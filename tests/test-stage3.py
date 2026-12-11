@@ -105,12 +105,29 @@ def test_login():
         command(q, "testrun /cp /etc/passwd /home/alice/x", r"^TEST RESULT /cp 1$")
         command(q, "testrun /cp /home/alice/private /home/bob/x", r"^TEST RESULT /cp 1$")
         command(q, "/ls /home/alice/x", "ls: cannot open")
+        # umask (batch 24) only affects new files, and it binds a
+        # non-root identity the same way.
+        command(q, "umask 077")
+        command(q, "umask", r"^0077$")
+        command(q, "/echo umask-secret > /home/alice/umask.txt")
+        command(q, "/ls -l /home/alice/umask.txt", r"^-rw------- ")
+        # With mask 0777 the inode is created and the open then fails the
+        # permission check, so an empty file with no bits stays behind.
+        command(q, "umask 0777")
+        command(q, "umask", r"^0777$")
+        command(q, "/echo x > /home/alice/umask-zero", "open.*failed")
+        # The name is still there, and even its owner cannot stat it:
+        # the inode was created with no permission bits at all.
+        command(q, "/ls /home/alice", "cannot stat /home/alice/umask-zero")
+        command(q, "umask 077")
         logout(q)
         login(q, "bob", "bob")
         command(q, "id", r"uid=1002 gid=1002")
         command(q, "cat /home/alice/private", "cat: cannot open")
         command(q, "echo stolen > /home/alice/private", "open.*failed")
         command(q, "rm /home/alice/private", "rm:.*failed")
+        # The file alice created under umask 077 is not readable here.
+        command(q, "cat /home/alice/umask.txt", "cat: cannot open")
         # A permission refusal is an operation failure (batch 21), not a
         # silent success: the status is what a script can rely on.
         command(q, "testrun /rm /home/alice/private", r"^TEST RESULT /rm 1$")

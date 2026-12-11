@@ -537,12 +537,70 @@ def cp(q):
     assert "ls: cannot open /full.cpy" in command(q, "/ls /full.cpy")
 
 
+def umask_case(q):
+    # The default mask is 0.
+    assert "\n0000\n" in command(q, "umask")
+
+    command(q, "cd /home/alice")
+    # 022 leaves 0644 alone.
+    command(q, "umask 022")
+    assert "\n0022\n" in command(q, "umask")
+    command(q, "/echo x > f022")
+    output = command(q, "/ls -l f022")
+    assert re.search(r"^-rw-r--r-- 1 \d+ \d+ \d+ f022", output, re.M), output
+
+    # 077 makes new files 0600 and new directories 0700.
+    command(q, "umask 077")
+    assert "\n0077\n" in command(q, "umask")
+    command(q, "/echo x > f077")
+    command(q, "/mkdir d077")
+    output = command(q, "/ls -l f077")
+    assert re.search(r"^-rw------- 1 \d+ \d+ \d+ f077", output, re.M), output
+    output = command(q, "/ls -l d077")
+    # ls on a directory lists its contents, so the directory's own mode is
+    # the "." entry.
+    assert re.search(r"^drwx------ \d+ \d+ \d+ \d+ \.", output, re.M), output
+
+    # A child inherits the mask: an external command is bound by it too.
+    command(q, "/mkdir dchild")
+    output = command(q, "/ls -l dchild")
+    assert re.search(r"^drwx------ \d+ \d+ \d+ \d+ \.", output, re.M), output
+
+    # A sibling is isolated: a script that sets its own mask does not
+    # change this shell's.  The script copies a file so that the name is
+    # created by the inner shell, not by the redirect that writes it.
+    command(q, "echo umask 022 > mask.sh")
+    command(q, "echo /cp /README inner.txt >> mask.sh")
+    command(q, "/sh mask.sh")
+    output = command(q, "/ls -l inner.txt")
+    assert re.search(r"^-rw-r--r-- ", output, re.M), output
+    assert "\n0077\n" in command(q, "umask")
+    command(q, "/echo x > after.txt")
+    output = command(q, "/ls -l after.txt")
+    assert re.search(r"^-rw------- ", output, re.M), output
+
+    # An invalid mode leaves the mask alone and reports a usage error.
+    for bad in ("8", "-1", "7777", "abc", "0x1f", "022 022"):
+        output = command(q, f"umask {bad}")
+        assert "invalid mode" in output, output
+        assert "\n0077\n" in command(q, "umask")
+    command(q, "umask 8")
+    assert "\n2\n" in command(q, "/echo $?"), "an invalid mode is not 2"
+
+    # Existing files are untouched, and chmod still works.
+    command(q, "/chmod 0666 f077")
+    command(q, "umask 077")
+    output = command(q, "/ls -l f077")
+    assert re.search(r"^-rw-rw-rw- ", output, re.M), output
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cpus", type=int, choices=(1, 3), default=int(os.environ.get("CPUS", "3")))
     cases = {"syntax": syntax, "memory": memory, "append": append, "jobs": jobs,
              "lookup": lookup, "sleep": sleep_command, "status": status,
-             "script": script, "codes": codes, "pwd": pwd, "cp": cp}
+             "script": script, "codes": codes, "pwd": pwd, "cp": cp,
+             "umask": umask_case}
     parser.add_argument("--case", choices=cases)
     args = parser.parse_args()
     h.config.cpus = args.cpus

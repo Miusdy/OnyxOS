@@ -204,6 +204,7 @@ found:
   // that does not come back up.
   p->uid = 0;
   p->gid = 0;
+  p->umask = 0;
   p->pending = 0;
   p->sigmask = 0;
   p->trace = 0;
@@ -257,6 +258,7 @@ freeproc(struct proc *p)
   p->sigmask = 0;
   p->trace = 0;
   p->pgid = 0;
+  p->umask = 0;
 }
 
 // Create a user page table for a given process, with no user memory,
@@ -379,6 +381,10 @@ kfork(void)
   // the process, so exec keeps the identity for the same reason.
   np->uid = p->uid;
   np->gid = p->gid;
+  // The creation mask is inherited the same way: a child must not start
+  // with a wider mask than its parent, and exec keeps it for the same
+  // reason it keeps the identity.
+  np->umask = p->umask;
   np->trace = p->trace;
   np->sigmask = p->sigmask;
   memmove(np->sighandlers, p->sighandlers, sizeof(np->sighandlers));

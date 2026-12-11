@@ -27,8 +27,26 @@ static struct job jobs[MAXJOBS];
 // Exit status of the last command, visible as $?.
 static int laststatus;
 
+// The file creation mask of this shell (batch 24).  Nothing outside this
+// process can change it, so a local copy is always accurate.
+static int shellmask;
+
 // Expanded argument buffers: one per argv slot, alive for the exec.
 static char expbuf[MAXARGS][256];
+
+// Print a mask as four octal digits, the way umask(1) does.
+static void
+printmask(int mask)
+{
+  char out[5];
+
+  out[0] = '0' + ((mask >> 9) & 7);
+  out[1] = '0' + ((mask >> 6) & 7);
+  out[2] = '0' + ((mask >> 3) & 7);
+  out[3] = '0' + (mask & 7);
+  out[4] = '\n';
+  writeall(1, out, 5);
+}
 
 static int
 hasprefix(char *text, char *prefix)
@@ -363,6 +381,12 @@ main(int argc, char *argv[])
     }
   }
 
+  // umask() sets the mask as it returns the old one, so reading it means
+  // setting it to 0 and putting it back.  The shell has no children yet,
+  // so nothing can create a file in between.
+  shellmask = umask(0);
+  umask(shellmask);
+
   // "sh file" reads its commands from a file, which is also how the
   // kernel runs a "#!" script: the interpreter gets the script path as
   // its first argument.
@@ -419,6 +443,41 @@ main(int argc, char *argv[])
         jobs[slot].stopped = 0;
         if (foreground)
           job_wait(pgid);
+      }
+    } else if (hasprefix(cmd, "umask") &&
+               (cmd[5] == '\n' || cmd[5] == 0 || cmd[5] == ' ')) {
+      // Builtin: show or set the file creation mask.  It has to run in
+      // this shell, because an external program cannot change its
+      // parent's mask.
+      char *arg = cmd + 5;
+      int value = 0, digits = 0, bad = 0;
+
+      while (*arg == ' ' || *arg == '\t')
+        arg++;
+      if (*arg == '\n' || *arg == 0) {
+        printmask(shellmask);
+        laststatus = 0;
+      } else {
+        for (; *arg && *arg != '\n' && *arg != ' ' && *arg != '\t'; arg++) {
+          if (*arg < '0' || *arg > '7' || digits == 4) {
+            bad = 1;
+            break;
+          }
+          value = value * 8 + (*arg - '0');
+          digits++;
+        }
+        while (*arg == ' ' || *arg == '\t')
+          arg++;
+        if (bad || digits == 0 || (*arg != '\n' && *arg != 0) || value > 0777) {
+          fprintf(2, "sh: umask: invalid mode\n");
+          laststatus = 2;
+        } else if (umask(value) < 0) {
+          fprintf(2, "sh: umask failed\n");
+          laststatus = 1;
+        } else {
+          shellmask = value;
+          laststatus = 0;
+        }
       }
     } else {
       struct cmd *parsed = parsecmd(cmd);

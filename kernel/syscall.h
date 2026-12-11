@@ -60,3 +60,5 @@
 #define SYS_rename 54
 
 #define SYS_failctl 55
+
+#define SYS_umask 56

@@ -1427,6 +1427,52 @@ PR 的 Linux 单核与三核作业两次在 `mmaptest` 处失败：写最大文�
 - Shell 内建必须单独占一行；`umask 077; cmd` 这样的写法不会生效。
 - 镜像余量已经很薄：`sh` 增大后 macOS 只剩 372 块，Linux 构建再多约 95 块，而 `mmaptest` 需要约 270 个空闲数据块。批次 25 的 Shell 改动动手前必须先复核 `df`。
 
+##### 容量调整 — `FSSIZE` 3200 → 3600
+
+**问题**：批次 21–24 之后镜像只剩约 372 个空闲块，Linux 构建再多约 95 块，而 `mmaptest` 写最大文件需要约 270 个空闲数据块（实测 272 块空闲仍通过）。批次 25 的 Shell 改动会继续增大 `sh`，余量已不足以容纳后续批次。
+
+**行为变化**
+
+- `kernel/param.h`：`FSSIZE` 由 3200 提到 3600，数据区由 3153 块变为 3553 块，镜像由 3.125 MiB 变为 3.52 MiB。
+- 元数据仍是 47 块（boot、super、log 31、inode 13、bitmap 1），位图仍是一块（`BPB = 8192`）。
+- 磁盘格式不变。旧镜像仍可读写，但 `check` 会报告 superblock size 与 `FSSIZE` 不一致，重建镜像即可。
+
+**评估**
+
+| 项 | 影响 |
+| --- | --- |
+| 日志 | `LOGBLOCKS = MAXOPBLOCKS * 3`，与磁盘大小无关，不变 |
+| 缓冲缓存 | `NBUF = MAXOPBLOCKS * 3`，与磁盘大小无关，不变 |
+| 内存 | 位图仍是一块，镜像不加载进内存，不变 |
+| inode | `NINODES = 200` 不变，仍可能先于数据块耗尽 |
+| 镜像体积 | 3.125 MiB → 3.52 MiB |
+| 磁盘满类用例 | 需要填满的空间变大，`fslimit` 与 `usertests` 的磁盘满用例略慢 |
+
+**验收结果**
+
+环境：macOS 27.2.1（arm64）、QEMU 11.1.4、riscv64-elf-gcc 16.2.0、Python 3.12.16、clang-format 21.1.8。
+
+| 命令 | 结果 |
+| --- | --- |
+| `make fmt && git diff --exit-code` | 无差异 |
+| `make test` | 退出码 0 |
+| `test-harness.py` / `test-auth.py` / `test-syscalls.py` / `test-tools.py --qemu` | 21 / 1 / 5 / 38 项通过 |
+| `test-stage3.py`（单核 / 三核） | 2/2 |
+| `test-shell.py`（单核 / 三核） | 12/12 |
+| `test-xv6.py dedicated`（单核 / 三核） | 18/18 |
+| `test-devlink.py`（单核 / 三核） | 8/8 |
+| `test-xv6.py usertests`（单核 / 三核） | `ALL TESTS PASSED`，124.6 s / 126.2 s |
+| `test-xv6.py crash`（单核 / 三核） | PASS，5.5 s / 5.6 s |
+| 镜像 | `mkfs` 分配 2825 块，总量 3600 块；启动后 `df` 为 2828/3600 块（余 772）、inode 73/200 |
+
+未执行：Linux CI 的单核/三核矩阵与 macOS CI 构建，合并前以 PR 的 CI 结果为准。
+
+**限制**
+
+- 容量变大不改变 inode 上限，`NINODES` 仍是 200。
+- 这只是容量调整，不改变目录项上限、`dirlink()` 的 O(n²) 建目录代价等既有边界。
+- 旧镜像在新内核上仍可读写，但 `check` 会报 superblock size 与 `FSSIZE` 不一致。
+
 <a id="functional-fixes-2026-10-05"></a>
 
 ### 功能检查修复日志（2026-10-05）

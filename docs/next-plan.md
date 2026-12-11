@@ -43,7 +43,7 @@
 4. **提交说明**：包含问题、行为变化、测试结果、仍有限制；未执行项如实写明。
 5. **文档同步**：`README.md`、`docs/README.md`（批次实施记录与进度）、`USER_GUIDE.md`；新增用户程序同步 `Makefile` 的 `UPROGS` 与 `user/help.c`。
 6. **新增系统调用**：在 `kernel/syscall.h`、`kernel/syscall.c`、`kernel/defs.h`、`user/user.h`、`user/usys.pl` 五处同步登记，并加编译期断言或宿主测试防止漏项。
-7. **镜像预算**：`FSSIZE = 3200`、`NINODES = 200`，当前镜像 `mkfs` 分配 2825 块、启动后 `df` 余约 371 块，inode 用量以 `df` 实测为准。Linux CI 的构建比 macOS 多约 95 块，而 `mmaptest` 需要约 270 个空闲数据块（实测 272 块空闲仍通过），余量已经只剩十块左右：批次 25 的 Shell 改动会继续增大 `sh`，动手前必须先用 `df` 复核，必要时先单独决定是否调大 `FSSIZE`（需同时评估日志、缓存与内存），不把它夹在某个批次里顺手改掉。
+7. **镜像预算**：`FSSIZE = 3600`、`NINODES = 200`，当前镜像 `mkfs` 分配 2825 块、启动后 `df` 余约 772 块，inode 用量以 `df` 实测为准。Linux CI 的构建比 macOS 多约 95 块，而 `mmaptest` 需要约 270 个空闲数据块（实测 272 块空闲仍通过），余量足够；新增程序或把工具函数放进 `ulib` 前仍要复核 `df`。`FSSIZE` 已于批次 24 之后单独从 3200 调到 3600（评估见手册的容量调整记录），不要夹在某个批次里顺手再改。
 8. **不提交**：`fs.img`、`kernel/kernel`、`test-results/`、`test-xv6.out`、`.venv/`、编辑器配置与个人绝对路径。
 9. **跑 `make test` 前先删掉 `fs.img`**：测试会改写镜像（有的用例会把 inode 或数据块填满），而 `make` 只看时间戳，不会因为镜像被改写而重建；`test-tools.py` 的冒烟用例直接使用现有镜像，于是会读到上一轮留下的脏镜像而误报失败。
 

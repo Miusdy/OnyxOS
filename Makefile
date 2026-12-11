@@ -126,6 +126,26 @@ $U/_forktest: $U/forktest.o $(ULIB)
 	$(LD) $(LDFLAGS) -N -e main -Ttext 0 -o $U/_forktest $U/forktest.o $U/ulib.o $U/usys.o
 	$(OBJDUMP) -S $U/_forktest > $U/forktest.asm
 
+# true and false only call exit(), so they link their own object and
+# the syscall stubs, with main as the entry point.  Linked the usual
+# way they cost about 39 image blocks each, which is enough to push
+# the image below what mmaptest needs to write a maximum-size file.
+$U/_true: $U/true.o $U/usys.o
+	$(LD) $(LDFLAGS) -N -e main -Ttext 0 -o $@ $U/true.o $U/usys.o
+	$(OBJDUMP) -S $@ > $U/true.asm
+	$(OBJDUMP) -t $@ | sed '1,/SYMBOL TABLE/d; s/ .* / /; /^$$/d' > $U/true.sym
+
+$U/_false: $U/false.o $U/usys.o
+	$(LD) $(LDFLAGS) -N -e main -Ttext 0 -o $@ $U/false.o $U/usys.o
+	$(OBJDUMP) -S $@ > $U/false.asm
+	$(OBJDUMP) -t $@ | sed '1,/SYMBOL TABLE/d; s/ .* / /; /^$$/d' > $U/false.sym
+
+# These two link without the library, so they must not use static data:
+# the kernel does not set gp for user processes and gp-relative access
+# would fault.  -msmall-data-limit=0 keeps their data out of .sdata.
+$U/true.o $U/false.o: $U/%.o: $U/%.c
+	$(CC) $(CFLAGS) -msmall-data-limit=0 -c -o $@ $<
+
 $U/_login $U/_passwd: $U/account.o common/auth.o
 
 mkfs/mkfs: mkfs/mkfs.c $K/fs.h $K/param.h common/auth.c common/auth.h

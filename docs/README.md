@@ -1240,18 +1240,24 @@ macOS arm64 的 QEMU 单核、三核均通过全部 6 项 Shell 测试。新增�
 | `test-devlink.py`（单核 / 三核） | 8/8 |
 | `test-xv6.py usertests`（单核 / 三核） | `ALL TESTS PASSED`，122.7 s / 125.5 s |
 | `test-xv6.py crash`（单核 / 三核） | PASS，4.6 s / 4.9 s |
-| 镜像 | `mkfs` 分配由 2746 块增至 2889 块；启动后 `df` 为 2893/3200 块（余 307）、inode 70/200 |
+| 镜像 | `mkfs` 分配由 2746 块增至 2825 块（`writeall` 进入 `ulib` 使每个程序略大，合计约 65 块；`true`/`false` 最小链接合计 14 块）；启动后 `df` 为 2829/3200 块、inode 70/200 |
 
 `codes` 用例用 `testrun` 核对真实退出码：成功 0、缺失路径 1、用法错误 2、资源耗尽 1；`ls` 在一个路径失败时仍列出其余路径并以 1 结束。
 
 未执行：Linux CI 的单核/三核矩阵与 macOS CI 构建，合并前以 PR 的 CI 结果为准。
 
+**评审修复**
+
+PR 的 Linux 单核与三核作业在 `mmaptest` 处失败：写最大文件时报 `balloc: out of blocks`。镜像在加入 `true`、`false` 后余量降到约 307 块，Linux 构建的二进制略大，余量低于该用例所需的约 270 块。修复方式是让这两个程序只链接 `usys.o` 并以 `main` 为入口（与 `forktest` 相同），每个程序从 39 块降到 7 块，镜像余量回到约 371 块。
+
+同一处还暴露一个约束：这样链接的程序不能使用静态数据。内核不为用户进程设置 `gp`，编译器生成的 gp 相对寻址会触发非法访问（`usertrap(): invalid access`）。`true`、`false` 没有静态数据，`pwd` 的数据全部放在栈上，三个文件都以 `-msmall-data-limit=0` 编译作为防护。
+
 **限制**
 
-- 约定只覆盖 `mkdir`、`rm`、`ls`、`echo`、`cat`、`true`、`false`；其余命令仍沿用各自旧状态。
+- 约定只覆盖 `mkdir`、`rm`、`ls`、`echo`、`cat`、`true`、`false`、`pwd`；其余命令仍沿用各自旧状态。
 - `ls` 的输出错误不参与退出状态：列表输出仍用 `printf`，没有返回状态的输出辅助接口。
 - `mkdir`、`rm` 遇错停止且不回滚；`writeall` 失败时可能已经写出前缀，不承诺回滚。
-- 新增两个程序使镜像多占约 143 块，剩余空间降到 307 块，后续批次新增程序前必须先看 `df`。
+- `writeall` 进入 `ulib` 后每个用户程序都略大，合计约 65 块；镜像余量因此从约 450 块降到约 371 块，后续批次新增程序前必须先看 `df`。
 
 <a id="functional-fixes-2026-10-05"></a>
 

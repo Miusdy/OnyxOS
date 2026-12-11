@@ -158,6 +158,13 @@ static struct entry cmds[] = {
    "Run as root; verifies UID 1001 versus UID 1002 and copyout cleanup.", 1},
   {"self-checks", "mixstress", "",
    "exercise concurrent fork, COW, pipes and files", 0, 1},
+  {"scripting", "true", "",
+   "do nothing and exit successfully",
+   "A stable left side for `a && b' and `a || b'.", 1},
+  {"scripting", "false", "",
+   "do nothing and exit with status 1",
+   "The counterpart of true: `false && b' skips b, `false || b' runs it.", 1},
+
   {"tests", "testrun", "program [args...]",
    "run a test and print its exit status for the host harness", 0, 1},
   {"tests", "tracetest", "",

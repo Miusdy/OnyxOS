@@ -4,7 +4,7 @@ OnyxOS 是基于 xv6-riscv 的 64 位 RISC-V 操作系统。阶段按能力验�
 
 ## 开发进度
 
-以主线 `975e3a2` 为基准，阶段一至四已完成。批次 14–19 已交付宿主工具、trace、check、DevLink、采样剖析与故障注入。批次 20 已交付 sleep、命令查找、rename/mv、Shell 条件执行与退出状态、shebang 和启动脚本。阶段五已完成整体验收，见[阶段五整体验收](#stage5-validation)。
+以主线 `975e3a2` 为基准，阶段一至四已完成。批次 14–19 已交付宿主工具、trace、check、DevLink、采样剖析与故障注入。批次 20 已交付 sleep、命令查找、rename/mv、Shell 条件执行与退出状态、shebang 和启动脚本。阶段五已完成整体验收，见[阶段五整体验收](#stage5-validation)。批次 21 已交付命令退出状态与输出错误（基础功能 A），后续批次见[未完成部分实施计划](next-plan.md)。
 
 构建入口和功能概览见[项目首页](../README.md)，开发环境、格式与提交要求见[贡献约定](../AGENTS.md)。下文验收结果对应各自记录的版本，计划章节中的命令和接口可能尚未实现。
 
@@ -14,7 +14,7 @@ OnyxOS 是基于 xv6-riscv 的 64 位 RISC-V 操作系统。阶段按能力验�
 
 **实施记录与回归**　[批次实施记录](#batches) · [功能检查修复日志（2026-10-05）](#functional-fixes-2026-10-05) · [项目完整性审计](#integrity-audit)
 
-**开发计划与候选设计**　[开发环境能力计划（批次 14–20）](#batch14-dev-experience-plan) · [基础功能完善设计](#basic-functions-design) · [娱乐功能开发设计：终端里的黑曜石游乐场](#entertainment-functions-design)
+**开发计划与候选设计**　[未完成部分实施计划（批次 21 起）](next-plan.md) · [开发环境能力计划（批次 14–20）](#batch14-dev-experience-plan) · [基础功能完善设计](#basic-functions-design) · [娱乐功能开发设计：终端里的黑曜石游乐场](#entertainment-functions-design)
 
 **早期批次设计**　[批次 5 实施计划](#batch5-plan) · [批次 11 计划：用户身份与权限（阶段三）](#batch11-plan) · [批次 13 计划：目录与容量的边界](#batch13-plan)
 
@@ -150,7 +150,7 @@ OnyxOS 已具备操作系统的核心基础功能：启动与中断、进程管�
 
 目录与容量边界已开始（子项一）：计划、现况调研与六组自检见[批次 13 计划](#batch13-plan)，验收入口是 `fslimit`（已纳入单核/三核 `dedicated`）。该子项只把既有边界变成有测试的事实，不改磁盘格式、不改既有语义，也不调整 `FSSIZE`。
 
-开发环境方向已开始（批次 14）：宿主工具 `tools/onyxfs.py`、`tools/symbolize.py` 与 `test-tools.py` 已实现，能在不改内核、不改磁盘格式的前提下离线检查镜像、符号化地址，并把一个普通文件写进干净镜像。后续批次 15–20 的范围与验收见[开发环境能力计划](#batch14-dev-experience-plan)，尚未实施。
+开发环境方向已完成（批次 14–20）：宿主工具 `tools/onyxfs.py`、`tools/symbolize.py` 与 `test-tools.py` 能在不改内核、不改磁盘格式的前提下离线检查镜像、符号化地址，并把一个普通文件写进干净镜像；其后的 trace、check、DevLink、采样剖析、故障注入与 Shell 可用性均已交付。各批范围与验收见[开发环境能力计划](#batch14-dev-experience-plan)与[批次实施记录](#batches)。
 
 #### 7. 实施与交付规则
 
@@ -1197,6 +1197,61 @@ macOS arm64 的 QEMU 单核、三核均通过全部 6 项 Shell 测试。新增�
 - 脚本必须对调用者可执行；内核不检查读权限，解释器打开脚本时才可能因权限失败；
 - `sh` 的脚本模式不向脚本传递参数，脚本内没有变量、引号和通配符；
 - `/etc/rc` 每次启动只执行一次，不在每次重新登录时重跑。
+
+##### 批次 21 — 命令退出状态与输出错误（基础功能 A）
+
+**问题**：用户态命令失败后仍然 `exit(0)`，脚本无法判断一次操作是否成功。`mkdir`、`rm` 遇错停止但最终返回 0，`ls` 的打开、stat 与读取错误不汇总到退出码，`echo`、`cat` 把短写当成成功，也没有给条件命令用的稳定输入。
+
+**交付**
+
+| 文件 | 内容 |
+| --- | --- |
+| `user/ulib.c`、`user/user.h` | 新增 `writeall(fd, buf, n)`：循环处理短写，全部写完返回 0，负值或无进展的零写返回 -1 |
+| `user/echo.c`、`user/cat.c` | 改用 `writeall`，输出失败时打印诊断并返回 1 |
+| `user/mkdir.c`、`user/rm.c` | 用法错误返回 2，操作失败返回 1；保持遇错停止，已完成的部分不回滚 |
+| `user/ls.c` | 汇总失败：打开、stat、读取失败或目录项不完整都记录下来，处理完所有路径后以 1 退出；诊断改写标准错误 |
+| `user/true.c`、`user/false.c` | 新增，分别返回 0 与 1 |
+| `Makefile`、`user/help.c` | `UPROGS` 与命令索引登记 `true`、`false` |
+| `tests/test-shell.py` | `status` 用例补 `true`/`false` 的条件断言；新增 `codes` 用例 |
+| `tests/test-stage3.py` | 非 root 会话补权限拒绝的退出码断言 |
+| `README.md`、`USER_GUIDE.md`、`docs/README.md`、`docs/next-plan.md` | 退出状态约定、限制、批次记录、计划状态，并修正两处过时表述 |
+
+**设计取舍**
+
+1. **只覆盖本批列出的命令。** `mkdir`、`rm`、`ls`、`echo`、`cat`、`true`、`false` 遵循 0/1/2 约定；`chmod`、`mv`、`wc`、`grep` 等不动，避免一次改动扩散到既有断言。
+2. **`ls` 处理完所有路径再报告失败。** 一次失败不代表其余路径无信息；状态在最后统一给出，脚本据此区分“完整列表”和“部分列表”。
+3. **区分三种读取结束。** 目录读取返回 0 是正常结束，负值是读错误，短于一个目录项是截断；后两种都算失败，原实现把它们与正常结束混在一起。
+4. **失败不回滚。** `mkdir`、`rm` 保持遇错停止，已创建或已删除的部分保持现状，与既有行为一致。
+5. **用法错误用 2。** 与批次 20.2 的 `sleep` 一致，脚本可以区分“参数写错”和“操作失败”。
+6. **`true`、`false` 走正常 `UPROGS` 链接。** 不改构建规则，因此每个程序仍带 `ulib`/`printf`/`umalloc`，镜像代价在验收结果里如实记录。
+
+**验收结果**
+
+环境：macOS 27.2.1（arm64）、QEMU 11.1.4、riscv64-elf-gcc 16.2.0、Python 3.12.16、clang-format 21.1.8。
+
+| 命令 | 结果 |
+| --- | --- |
+| `make fmt && git diff --exit-code` | 无差异 |
+| `make test` | 退出码 0 |
+| `test-harness.py` / `test-auth.py` / `test-tools.py --qemu` | 21 / 1 / 38 项通过 |
+| `test-stage3.py`（单核 / 三核） | 2/2，含新增的权限拒绝退出码断言 |
+| `test-shell.py`（单核 / 三核） | 9/9，新增 `codes` 用例 |
+| `test-xv6.py dedicated`（单核 / 三核） | 17/17 |
+| `test-devlink.py`（单核 / 三核） | 8/8 |
+| `test-xv6.py usertests`（单核 / 三核） | `ALL TESTS PASSED`，122.7 s / 125.5 s |
+| `test-xv6.py crash`（单核 / 三核） | PASS，4.6 s / 4.9 s |
+| 镜像 | `mkfs` 分配由 2746 块增至 2889 块；启动后 `df` 为 2893/3200 块（余 307）、inode 70/200 |
+
+`codes` 用例用 `testrun` 核对真实退出码：成功 0、缺失路径 1、用法错误 2、资源耗尽 1；`ls` 在一个路径失败时仍列出其余路径并以 1 结束。
+
+未执行：Linux CI 的单核/三核矩阵与 macOS CI 构建，合并前以 PR 的 CI 结果为准。
+
+**限制**
+
+- 约定只覆盖 `mkdir`、`rm`、`ls`、`echo`、`cat`、`true`、`false`；其余命令仍沿用各自旧状态。
+- `ls` 的输出错误不参与退出状态：列表输出仍用 `printf`，没有返回状态的输出辅助接口。
+- `mkdir`、`rm` 遇错停止且不回滚；`writeall` 失败时可能已经写出前缀，不承诺回滚。
+- 新增两个程序使镜像多占约 143 块，剩余空间降到 307 块，后续批次新增程序前必须先看 `df`。
 
 <a id="functional-fixes-2026-10-05"></a>
 
@@ -2327,9 +2382,9 @@ python3 tools/onyxctl.py exec "/trace /tmp/echo hello"
 
 ### 基础功能完善设计
 
-> 状态：设计提案，尚未实施；不代表当前命令或接口已可用。
+> 状态：设计提案。A 已由批次 21 实施（见[批次实施记录](#batches)），B、C、D 尚未实施；不代表当前命令或接口已可用。
 > 日期：2026-11-02。扫描基线：本地 HEAD `105d33e` 及当前工作区文档。
-> 最新计划：[开发环境能力计划（批次 14–20）](#batch14-dev-experience-plan)，日期 2026-10-17，当前为未跟踪草稿。
+> 最新计划：[开发环境能力计划（批次 14–20）](#batch14-dev-experience-plan)，日期 2026-10-17，已合并；后续批次见[未完成部分实施计划](next-plan.md)。
 > 本文补充基础使用体验，不重新分配批次编号；与原计划有差异的建议必须在对应实施批次中同步定稿。没有查询远端计划或重新验证历史 CI。
 
 #### 1. 扫描结论与范围

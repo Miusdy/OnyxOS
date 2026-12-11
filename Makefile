@@ -158,6 +158,8 @@ UPROGS=\
 	$U/_forphan\
 	$U/_dorphan\
 	$U/_sync\
+	$U/_true\
+	$U/_false\
 	$U/_sleep\
 	$U/_ps\
 	$U/_free\

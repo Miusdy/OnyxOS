@@ -263,6 +263,13 @@ def status(q):
     output = command(q, "/ls / | /grep sh && /echo hit")
     assert "\nhit\n" in output, output
 
+    # true and false (batch 21) give the conditionals a stable input.
+    output = command(q, "false && /echo bad")
+    assert "\nbad\n" not in output, output
+    assert "\nok\n" in command(q, "false || /echo ok")
+    assert "\n1\n" in command(q, "false; /echo $?"), "false is not 1"
+    assert "\n0\n" in command(q, "true; /echo $?"), "true is not 0"
+
 
 def script(q):
     # /etc/rc runs before the first login.  In a freshly built image it is
@@ -334,12 +341,52 @@ def script(q):
     assert "\nstill-elf\n" in command(q, "/echo still-elf")
 
 
+def codes(q):
+    # Exit status contract (batch 21): 0 success, 1 operation or I/O
+    # failure, 2 usage error.  testrun reports the child's real status.
+    command(q, "cd /")
+    assert "\nTEST RESULT /true 0\n" in command(q, "testrun /true")
+    assert "\nTEST RESULT /false 1\n" in command(q, "testrun /false")
+    assert "\nTEST RESULT /mkdir 2\n" in command(q, "testrun /mkdir")
+    assert "\nTEST RESULT /rm 2\n" in command(q, "testrun /rm")
+
+    # A missing path is an operation failure, not a success.
+    assert "\nTEST RESULT /mkdir 1\n" in command(q, "testrun /mkdir /no/such/dir")
+    assert "\nTEST RESULT /rm 1\n" in command(q, "testrun /rm /no/such/file")
+    assert "\nTEST RESULT /ls 1\n" in command(q, "testrun /ls /no/such/path")
+    assert "\nTEST RESULT /cat 1\n" in command(q, "testrun /cat /no/such/file")
+
+    # ls still lists every path it can before reporting the failure.
+    output = command(q, "testrun /ls / /no/such/path")
+    assert re.search(r"^etc +\d+ +\d+ +\d+$", output, re.M), output
+    assert "\nTEST RESULT /ls 1\n" in output, output
+
+    # The success paths keep returning 0.
+    assert "\nTEST RESULT /mkdir 0\n" in command(q, "testrun /mkdir /codes-dir")
+    assert "\nTEST RESULT /ls 0\n" in command(q, "testrun /ls /codes-dir")
+    assert "\nTEST RESULT /rm 0\n" in command(q, "testrun /rm /codes-dir")
+    assert "\nTEST RESULT /cat 0\n" in command(q, "testrun /cat /etc/rc")
+
+    # Running out of inodes or blocks is an operation failure too, not a
+    # silent success.  Fill the image until a create fails, then check.
+    n = 0
+    while n < 500:
+        output = command(q, f"echo x > /fill{n}")
+        if f"open /fill{n} failed" in output:
+            break
+        n += 1
+    else:
+        raise AssertionError("the image never filled up")
+    output = command(q, "testrun /mkdir /full")
+    assert "\nTEST RESULT /mkdir 1\n" in output, output
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cpus", type=int, choices=(1, 3), default=int(os.environ.get("CPUS", "3")))
     cases = {"syntax": syntax, "memory": memory, "append": append, "jobs": jobs,
              "lookup": lookup, "sleep": sleep_command, "status": status,
-             "script": script}
+             "script": script, "codes": codes}
     parser.add_argument("--case", choices=cases)
     args = parser.parse_args()
     h.config.cpus = args.cpus

@@ -91,6 +91,10 @@ int memcmp(const void *, const void *, uint);
 void *memcpy(void *, const void *, uint);
 char *sbrk(int);
 char *sbrklazy(int);
+// Write all n bytes, retrying short writes.  Returns 0 when everything was
+// written and -1 on an error or a write that makes no progress; a failed
+// call may already have written a prefix.
+int writeall(int, const void *, int);
 
 // printf.c
 void fprintf(int, const char *, ...) __attribute__((format(printf, 2, 3)));

@@ -96,6 +96,11 @@ def test_login():
         command(q, "cat /home/alice/private", "cat: cannot open")
         command(q, "echo stolen > /home/alice/private", "open.*failed")
         command(q, "rm /home/alice/private", "rm:.*failed")
+        # A permission refusal is an operation failure (batch 21), not a
+        # silent success: the status is what a script can rely on.
+        command(q, "testrun /rm /home/alice/private", r"^TEST RESULT /rm 1$")
+        command(q, "testrun /cat /home/alice/private", r"^TEST RESULT /cat 1$")
+        command(q, "testrun /ls /home/alice", r"^TEST RESULT /ls 1$")
         command(q, "echo bob-secret > /home/bob/private")
         command(q, "chmod 600 /home/bob/private")
         logout(q)

@@ -8,11 +8,10 @@ main(int argc, char *argv[])
   int i;
 
   for (i = 1; i < argc; i++) {
-    write(1, argv[i], strlen(argv[i]));
-    if (i + 1 < argc) {
-      write(1, " ", 1);
-    } else {
-      write(1, "\n", 1);
+    if (writeall(1, argv[i], strlen(argv[i])) < 0 ||
+        writeall(1, i + 1 < argc ? " " : "\n", 1) < 0) {
+      fprintf(2, "echo: write error\n");
+      exit(1);
     }
   }
   exit(0);

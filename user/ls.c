@@ -6,6 +6,10 @@
 
 static int longlist;
 
+// Set when any path could not be opened, stat'ed or read.  Every path is
+// still processed; the status is reported once, at exit (batch 21).
+static int failed;
+
 char *
 fmtname(char *path)
 {
@@ -65,17 +69,19 @@ void
 ls(char *path)
 {
   char buf[512], *p;
-  int fd;
+  int fd, n;
   struct dirent de;
   struct stat st;
 
   if ((fd = open(path, O_RDONLY)) < 0) {
     fprintf(2, "ls: cannot open %s\n", path);
+    failed = 1;
     return;
   }
 
   if (fstat(fd, &st) < 0) {
     fprintf(2, "ls: cannot stat %s\n", path);
+    failed = 1;
     close(fd);
     return;
   }
@@ -88,19 +94,37 @@ ls(char *path)
 
   case T_DIR:
     if (strlen(path) + 1 + DIRSIZ + 1 > sizeof buf) {
-      printf("ls: path too long\n");
+      fprintf(2, "ls: path too long\n");
+      failed = 1;
       break;
     }
     strcpy(buf, path);
     p = buf + strlen(buf);
     *p++ = '/';
-    while (read(fd, &de, sizeof(de)) == sizeof(de)) {
+    for (;;) {
+      // Zero is a clean end of directory, a negative value is a read
+      // error, and anything shorter than one entry is a truncated
+      // directory.  Only the first is a normal end.
+      n = read(fd, &de, sizeof(de));
+      if (n == 0)
+        break;
+      if (n < 0) {
+        fprintf(2, "ls: read error on %s\n", path);
+        failed = 1;
+        break;
+      }
+      if (n != sizeof(de)) {
+        fprintf(2, "ls: incomplete entry in %s\n", path);
+        failed = 1;
+        break;
+      }
       if (de.inum == 0)
         continue;
       memmove(p, de.name, DIRSIZ);
       p[DIRSIZ] = 0;
       if (stat(buf, &st) < 0) {
-        printf("ls: cannot stat %s\n", buf);
+        fprintf(2, "ls: cannot stat %s\n", buf);
+        failed = 1;
         continue;
       }
       lsentry(fmtname(buf), &st);
@@ -126,5 +150,8 @@ main(int argc, char *argv[])
   // "ls" and "ls -l" both mean the current directory; a flag is not a path.
   if (paths == 0)
     ls(".");
-  exit(0);
+  // Every path was processed; a single failure anywhere makes the whole
+  // command fail, so a script can tell a complete listing from a partial
+  // one.  Output errors are not covered: lsentry() still uses printf().
+  exit(failed);
 }

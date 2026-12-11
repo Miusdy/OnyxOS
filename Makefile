@@ -140,11 +140,18 @@ $U/_false: $U/false.o $U/usys.o
 	$(OBJDUMP) -S $@ > $U/false.asm
 	$(OBJDUMP) -t $@ | sed '1,/SYMBOL TABLE/d; s/ .* / /; /^$$/d' > $U/false.sym
 
-# These two link without the library, so they must not use static data:
+# These three link without the library, so they must not use static data:
 # the kernel does not set gp for user processes and gp-relative access
 # would fault.  -msmall-data-limit=0 keeps their data out of .sdata.
-$U/true.o $U/false.o: $U/%.o: $U/%.c
+$U/true.o $U/false.o $U/pwd.o: $U/%.o: $U/%.c
 	$(CC) $(CFLAGS) -msmall-data-limit=0 -c -o $@ $<
+
+# pwd needs open/read/close/fstat/write and nothing else, so it links
+# the same way: the library would add about 32 image blocks.
+$U/_pwd: $U/pwd.o $U/usys.o
+	$(LD) $(LDFLAGS) -N -e main -Ttext 0 -o $@ $U/pwd.o $U/usys.o
+	$(OBJDUMP) -S $@ > $U/pwd.asm
+	$(OBJDUMP) -t $@ | sed '1,/SYMBOL TABLE/d; s/ .* / /; /^$$/d' > $U/pwd.sym
 
 $U/_login $U/_passwd: $U/account.o common/auth.o
 
@@ -180,6 +187,7 @@ UPROGS=\
 	$U/_sync\
 	$U/_true\
 	$U/_false\
+	$U/_pwd\
 	$U/_sleep\
 	$U/_ps\
 	$U/_free\

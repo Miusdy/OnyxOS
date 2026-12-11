@@ -90,6 +90,16 @@ def test_login():
         command(q, "passwd bob", "root only")
         command(q, "dmesg", "dmesg: klog failed")
         command(q, "ps", r"pid  ppid uid gid")
+        # pwd rebuilds the path from directory identities, so a parent it
+        # cannot read makes it fail rather than guess (batch 22).
+        command(q, "mkdir /home/alice/p1")
+        command(q, "mkdir /home/alice/p1/p2")
+        command(q, "cd /home/alice/p1/p2")
+        command(q, "/pwd", r"^/home/alice/p1/p2$")
+        command(q, "chmod 000 /home/alice/p1")
+        command(q, "testrun /pwd", r"^TEST RESULT /pwd 1$")
+        command(q, "chmod 755 /home/alice/p1")
+        command(q, "/pwd", r"^/home/alice/p1/p2$")
         logout(q)
         login(q, "bob", "bob")
         command(q, "id", r"uid=1002 gid=1002")

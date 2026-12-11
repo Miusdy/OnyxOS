@@ -55,6 +55,11 @@ static struct entry cmds[] = {
   {"files & text", "chmod", "mode file ...",
    "change permission bits; mode is octal",
    "Only the owner or uid 0 may.  The file type is not part of mode.", 1},
+  {"files & text", "pwd", "",
+   "print the absolute path of the working directory",
+   "Rebuilt from directory identities; there is no getcwd().  Fails when "
+   "the working directory was removed, a parent cannot be opened or read, "
+   "or the path does not fit in MAXPATH.", 1},
   {"files & text", "mkdir", "dir ...",
    "create directories", 0, 0},
   {"files & text", "rm", "path ...",

@@ -381,12 +381,88 @@ def codes(q):
     assert "\nTEST RESULT /mkdir 1\n" in output, output
 
 
+def stat_value(text, key):
+    match = re.search(rf"\b{key}=(\d+)", text)
+    assert match, text
+    return int(match.group(1))
+
+
+def pwd(q):
+    # The root and a home directory.
+    command(q, "cd /")
+    assert "\n/\n" in command(q, "/pwd")
+    command(q, "cd /home/alice")
+    assert "\n/home/alice\n" in command(q, "/pwd")
+
+    # Nested directories and ..
+    command(q, "/mkdir n1")
+    command(q, "cd n1")
+    command(q, "/mkdir n2")
+    command(q, "cd n2")
+    assert "\n/home/alice/n1/n2\n" in command(q, "/pwd")
+    command(q, "cd ..")
+    assert "\n/home/alice/n1\n" in command(q, "/pwd")
+
+    # pwd must not change the working directory: a relative path still
+    # resolves after it ran.
+    command(q, "/echo marker > m.txt")
+    command(q, "/pwd")
+    assert "\nmarker\n" in command(q, "/cat m.txt")
+
+    # A name that exactly fills DIRSIZ is not truncated.
+    command(q, "cd /home/alice")
+    command(q, "/mkdir 12345678901234")
+    command(q, "cd 12345678901234")
+    assert "\n/home/alice/12345678901234\n" in command(q, "/pwd")
+
+    # An unlinked working directory fails instead of printing a guess.
+    command(q, "cd /home/alice")
+    command(q, "/mkdir gone")
+    command(q, "cd gone")
+    command(q, "/rm /home/alice/gone")
+    output = command(q, "testrun /pwd")
+    assert "\nTEST RESULT /pwd 1\n" in output, output
+    # A diagnostic, not a path: nothing may look like an answer.
+    assert "pwd: " in output, output
+    assert not re.search(r"^/\S*$", output, re.M), output
+    command(q, "cd /home/alice")
+    assert "\n/home/alice\n" in command(q, "/pwd")
+
+    # A usage error is 2, as for every command of batch 21.
+    assert "\nTEST RESULT /pwd 2\n" in command(q, "testrun /pwd extra")
+
+    # Repeating the walk leaks neither file descriptors nor memory.
+    before = command(q, "testrun /check --stats")
+    for _ in range(50):
+        command(q, "/pwd")
+    after = command(q, "testrun /check --stats")
+    assert stat_value(after, "fd") == stat_value(before, "fd"), (before, after)
+    assert stat_value(after, "vma") == stat_value(before, "vma"), (before, after)
+    assert stat_value(after, "violations") == 0, after
+
+    # Deep enough to exceed what the walk can express: it must fail with
+    # a diagnostic, never print a truncated path.
+    depth = 0
+    while depth < 80:
+        output = command(q, "testrun /pwd")
+        if "path too long" in output:
+            assert "\nTEST RESULT /pwd 1\n" in output, output
+            break
+        depth += 1
+        mkdir = command(q, "/mkdir d")
+        assert "failed" not in mkdir, mkdir
+        command(q, "cd d")
+    else:
+        raise AssertionError("pwd never reported a path that is too long")
+    assert depth > 20, depth
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cpus", type=int, choices=(1, 3), default=int(os.environ.get("CPUS", "3")))
     cases = {"syntax": syntax, "memory": memory, "append": append, "jobs": jobs,
              "lookup": lookup, "sleep": sleep_command, "status": status,
-             "script": script, "codes": codes}
+             "script": script, "codes": codes, "pwd": pwd}
     parser.add_argument("--case", choices=cases)
     args = parser.parse_args()
     h.config.cpus = args.cpus

@@ -160,24 +160,3 @@ sbrklazy(int n)
 {
   return sys_sbrk(n, SBRK_LAZY);
 }
-
-// A single write() may transfer only part of the buffer: a signal can
-// interrupt a blocked pipe write, and the console has its own limits.
-// Callers that must not lose the tail loop here instead of treating a
-// short write as success.  A negative return or a write of zero bytes
-// means no progress is possible, so it fails instead of spinning.
-int
-writeall(int fd, const void *buf, int n)
-{
-  const char *p = buf;
-  int left = n, r;
-
-  while (left > 0) {
-    r = write(fd, p, left);
-    if (r <= 0)
-      return -1;
-    p += r;
-    left -= r;
-  }
-  return 0;
-}

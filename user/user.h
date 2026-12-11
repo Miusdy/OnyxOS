@@ -91,10 +91,30 @@ int memcmp(const void *, const void *, uint);
 void *memcpy(void *, const void *, uint);
 char *sbrk(int);
 char *sbrklazy(int);
+
 // Write all n bytes, retrying short writes.  Returns 0 when everything was
 // written and -1 on an error or a write that makes no progress; a failed
 // call may already have written a prefix.
-int writeall(int, const void *, int);
+//
+// This is inline on purpose.  As a library function it made every one of
+// the ~55 programs larger, which cost about 65 image blocks in total and
+// left too little room for mmaptest's maximum-size file on the Linux CI
+// build.  Programs that do not call it pay nothing.
+static inline int
+writeall(int fd, const void *buf, int n)
+{
+  const char *p = buf;
+  int left = n, r;
+
+  while (left > 0) {
+    r = write(fd, p, left);
+    if (r <= 0)
+      return -1;
+    p += r;
+    left -= r;
+  }
+  return 0;
+}
 
 // printf.c
 void fprintf(int, const char *, ...) __attribute__((format(printf, 2, 3)));

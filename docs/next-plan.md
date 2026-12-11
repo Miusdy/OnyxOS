@@ -43,7 +43,7 @@
 4. **提交说明**：包含问题、行为变化、测试结果、仍有限制；未执行项如实写明。
 5. **文档同步**：`README.md`、`docs/README.md`（批次实施记录与进度）、`USER_GUIDE.md`；新增用户程序同步 `Makefile` 的 `UPROGS` 与 `user/help.c`。
 6. **新增系统调用**：在 `kernel/syscall.h`、`kernel/syscall.c`、`kernel/defs.h`、`user/user.h`、`user/usys.pl` 五处同步登记，并加编译期断言或宿主测试防止漏项。
-7. **镜像预算**：`FSSIZE = 3200`、`NINODES = 200`，当前镜像已用 2746 块（余 454），inode 用量以 `df` 实测为准。批次 20.2 的实测是每新增一个用户程序约 42 块、1 个 inode；新增程序后必须用 `df` 复核，超预算先优化，不把调大 `FSSIZE` 当默认手段。
+7. **镜像预算**：`FSSIZE = 3200`、`NINODES = 200`，当前镜像 `mkfs` 分配 2785 块、启动后 `df` 余 411 块，inode 用量以 `df` 实测为准。Linux CI 的构建比 macOS 多约 95 块，而 `mmaptest` 需要约 270 个空闲数据块，因此新增程序或把工具函数放进 `ulib` 前必须用 `df` 复核；超预算先优化（最小链接、内联工具函数），不把调大 `FSSIZE` 当默认手段。
 8. **不提交**：`fs.img`、`kernel/kernel`、`test-results/`、`test-xv6.out`、`.venv/`、编辑器配置与个人绝对路径。
 
 ## 4. 批次 21 — 命令退出状态与输出错误（基础功能 A，已实施）

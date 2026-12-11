@@ -415,8 +415,14 @@ sys_rename(void)
   return result;
 }
 
+// excl makes the lookup below final: a name that already exists is an
+// error instead of the file to open, so the caller never sees, truncates
+// or appends to something another process put there.  The decision is
+// taken while the parent directory is locked, which is the same lock
+// dirlink() needs, so two creates of one name cannot both succeed.
 static struct inode *
-create(char *path, short type, short major, short minor, struct cred cred)
+create(char *path, short type, short major, short minor, struct cred cred,
+       int excl)
 {
   struct inode *ip, *dp;
   char name[DIRSIZ];
@@ -440,7 +446,10 @@ create(char *path, short type, short major, short minor, struct cred cred)
   if ((ip = dirlookup(dp, name, 0)) != 0) {
     iunlockput(dp);
     ilock(ip);
-    if (type == T_FILE && (ip->type == T_FILE || ip->type == T_DEVICE))
+    // Whatever the existing entry is -- file, directory, device or a
+    // hard link, including an alias created by the DIRSIZ truncation --
+    // an exclusive create refuses it without touching it.
+    if (!excl && type == T_FILE && (ip->type == T_FILE || ip->type == T_DEVICE))
       return ip;
     iunlockput(ip);
     return 0;
@@ -514,10 +523,15 @@ sys_open(void)
   if ((n = argstr(0, path, MAXPATH)) < 0)
     return -1;
 
+  // O_EXCL without O_CREATE has no meaning: it would turn every open of
+  // an existing file into an error.  Refuse it rather than ignore it.
+  if ((omode & O_EXCL) && !(omode & O_CREATE))
+    return -1;
+
   begin_op();
 
   if (omode & O_CREATE) {
-    ip = create(path, T_FILE, 0, 0, cred);
+    ip = create(path, T_FILE, 0, 0, cred, (omode & O_EXCL) != 0);
     if (ip == 0) {
       end_op();
       return -1;
@@ -602,7 +616,7 @@ sys_mkdir(void)
 
   begin_op();
   if (argstr(0, path, MAXPATH) < 0 ||
-      (ip = create(path, T_DIR, 0, 0, mycred())) == 0) {
+      (ip = create(path, T_DIR, 0, 0, mycred(), 0)) == 0) {
     end_op();
     return -1;
   }
@@ -624,7 +638,7 @@ sys_mknod(void)
   argint(1, &major);
   argint(2, &minor);
   if ((argstr(0, path, MAXPATH)) < 0 ||
-      (ip = create(path, T_DEVICE, major, minor, mycred())) == 0) {
+      (ip = create(path, T_DEVICE, major, minor, mycred(), 0)) == 0) {
     end_op();
     return -1;
   }

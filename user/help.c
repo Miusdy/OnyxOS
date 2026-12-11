@@ -55,6 +55,12 @@ static struct entry cmds[] = {
   {"files & text", "chmod", "mode file ...",
    "change permission bits; mode is octal",
    "Only the owner or uid 0 may.  The file type is not part of mode.", 1},
+  {"files & text", "cp", "source dest",
+   "copy a regular file to a name that does not exist yet",
+   "The destination is created with O_EXCL, so an existing name is "
+   "refused untouched.  No overwrite, recursion, directory targets, "
+   "mode or timestamp preservation; a failed copy may leave partial "
+   "content.", 1},
   {"files & text", "pwd", "",
    "print the absolute path of the working directory",
    "Rebuilt from directory identities; there is no getcwd().  Fails when "
@@ -170,6 +176,10 @@ static struct entry cmds[] = {
    "do nothing and exit with status 1",
    "The counterpart of true: `false && b' skips b, `false || b' runs it.", 1},
 
+  {"tests", "excltest", "",
+   "check O_EXCL: refusal of an existing name, and what a failed create leaves behind",
+   "Fills the descriptor table and confirms that a create which then fails "
+   "still leaves an empty file with the requested name.", 1},
   {"tests", "testrun", "program [args...]",
    "run a test and print its exit status for the host harness", 0, 1},
   {"tests", "tracetest", "",

@@ -100,6 +100,11 @@ def test_login():
         command(q, "testrun /pwd", r"^TEST RESULT /pwd 1$")
         command(q, "chmod 755 /home/alice/p1")
         command(q, "/pwd", r"^/home/alice/p1/p2$")
+        # cp refuses a source it may not read and a directory it may not
+        # write (batch 23); neither leaves a name behind.
+        command(q, "testrun /cp /etc/passwd /home/alice/x", r"^TEST RESULT /cp 1$")
+        command(q, "testrun /cp /home/alice/private /home/bob/x", r"^TEST RESULT /cp 1$")
+        command(q, "/ls /home/alice/x", "ls: cannot open")
         logout(q)
         login(q, "bob", "bob")
         command(q, "id", r"uid=1002 gid=1002")

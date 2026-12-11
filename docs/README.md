@@ -4,7 +4,7 @@ OnyxOS 是基于 xv6-riscv 的 64 位 RISC-V 操作系统。阶段按能力验�
 
 ## 开发进度
 
-以主线 `975e3a2` 为基准，阶段一至四已完成。批次 14–19 已交付宿主工具、trace、check、DevLink、采样剖析与故障注入。批次 20 已交付 sleep、命令查找、rename/mv、Shell 条件执行与退出状态、shebang 和启动脚本。阶段五已完成整体验收，见[阶段五整体验收](#stage5-validation)。批次 21 已交付命令退出状态与输出错误（基础功能 A），批次 22 已交付用户态 `pwd`（基础功能 B），后续批次见[未完成部分实施计划](next-plan.md)。
+以主线 `975e3a2` 为基准，阶段一至四已完成。批次 14–19 已交付宿主工具、trace、check、DevLink、采样剖析与故障注入。批次 20 已交付 sleep、命令查找、rename/mv、Shell 条件执行与退出状态、shebang 和启动脚本。阶段五已完成整体验收，见[阶段五整体验收](#stage5-validation)。批次 21 已交付命令退出状态与输出错误（基础功能 A），批次 22 已交付用户态 `pwd`（基础功能 B），批次 23 已交付 `O_EXCL` 与最小 `cp`（基础功能 C），后续批次见[未完成部分实施计划](next-plan.md)。
 
 构建入口和功能概览见[项目首页](../README.md)，开发环境、格式与提交要求见[贡献约定](../AGENTS.md)。下文验收结果对应各自记录的版本，计划章节中的命令和接口可能尚未实现。
 
@@ -1315,6 +1315,59 @@ PR 的 Linux 单核与三核作业两次在 `mmaptest` 处失败：写最大文�
 - 层级深到无法用不超过 `MAXPATH` 的相对路径回到根（约 42 层）时返回 1，这是“不调用 `chdir`”的必然结果。
 - 不承诺并发改名下的原子快照；结束时复核 `.` 的身份，不一致即失败，不重试。
 - `pwd` 只链接 `usys.o`，因此不能使用库函数；同类程序新增静态数据时必须同时保留 `-msmall-data-limit=0`。
+
+##### 批次 23 — `O_EXCL` 与最小 `cp`（基础功能 C）
+
+**问题**：`open` 只能“创建或打开”，没有“名称必须不存在”的原子判定；镜像里也没有 `cp`，复制只能靠 `cat >` 手工完成，既可能覆盖已有文件，也无法在并发下保证只有一个创建者。
+
+**交付**
+
+| 文件 | 内容 |
+| --- | --- |
+| `kernel/fcntl.h` | 新增 `O_EXCL`（`0x1000`），与既有标志不冲突 |
+| `kernel/sysfile.c` | `create()` 增加 `excl` 参数；`sys_open()` 只在带 `O_CREATE` 时接受 `O_EXCL`，单独使用直接返回 -1；`mkdir`/`mknod` 传 0 |
+| `user/cp.c` | 新增最小 `cp SOURCE DEST`：只复制普通文件，目标必须不存在 |
+| `user/excltest.c` | 新增 `O_EXCL` 自检，纳入 `dedicated` |
+| `Makefile`、`user/help.c` | `UPROGS`、最小链接规则、命令索引 |
+| `tests/test-shell.py`、`tests/test-stage3.py`、`tests/test-xv6.py` | `cp` 用例、权限拒绝断言、`excltest` 纳入 `DEDICATED` |
+| `README.md`、`USER_GUIDE.md`、`docs/README.md`、`docs/next-plan.md` | 行为、限制、批次记录与计划状态 |
+
+**设计取舍**
+
+1. **判定在父目录锁内完成。** `create()` 本来就在持有父目录 inode 锁时查找名字并 `dirlink()`；`excl` 只是把“已存在”从“返回该 inode”改成“失败”。两个进程创建同名时，同一把锁保证只有一个成功。
+2. **任何已存在的条目都拒绝。** 普通文件、目录、设备、硬链接，以及 14 字节截断形成的别名，都经过同一次 `dirlookup()`；被拒绝的条目不会被打开、截断或追加。
+3. **`O_EXCL` 单独使用返回 -1，而不是被忽略。** 忽略会让调用者误以为排他生效。
+4. **`cp` 不覆盖、不递归、不保留权限与时间戳。** 第一版只复制普通文件；源是目录或设备时失败。
+5. **失败时保留目标。** 读或写失败后目标可能只有部分内容，`cp` 报告这一点但不去 `unlink`：共享目录里这个名字可能已经被别的进程换成了别的文件。
+6. **`cp` 与 `excltest` 只链接 `usys.o`。** 与 `true`/`false`/`pwd` 相同，库会带来约 32 块镜像开销；数据全部在栈上，并以 `-msmall-data-limit=0` 编译。
+
+**验收结果**
+
+环境：macOS 27.2.1（arm64）、QEMU 11.1.4、riscv64-elf-gcc 16.2.0、Python 3.12.16、clang-format 21.1.8。
+
+| 命令 | 结果 |
+| --- | --- |
+| `make fmt && git diff --exit-code` | 无差异 |
+| `make test` | 退出码 0 |
+| `test-harness.py` / `test-auth.py` / `test-tools.py --qemu` | 21 / 1 / 38 项通过 |
+| `test-stage3.py`（单核 / 三核） | 2/2，含新增的权限拒绝断言 |
+| `test-shell.py`（单核 / 三核） | 11/11，新增 `cp` 用例 |
+| `test-xv6.py dedicated`（单核 / 三核） | 18/18，新增 `excltest`（约 1.0 s） |
+| `test-devlink.py`（单核 / 三核） | 8/8 |
+| `test-xv6.py usertests`（单核 / 三核） | `ALL TESTS PASSED`，123.1 s / 126.9 s |
+| `test-xv6.py crash`（单核 / 三核） | PASS，5.4 s / 5.5 s |
+| 镜像 | `mkfs` 分配 2813 块（批次 22 之后 2785 块，`cp` 与 `excltest` 各约 14 块）；启动后 `df` 为 2816/3200 块（余 384）、inode 73/200 |
+
+`cp` 用例覆盖：用法错误、空文件、跨多块文件逐字节一致、目标已存在时原文件不变、源是目录或不存在、目标是源的硬链接别名、三个并发创建只有一个成功、资源耗尽时失败且不留名称。`excltest` 固定了三个规则：已存在的名称被拒绝、`O_EXCL` 不带 `O_CREATE` 被拒绝、描述符耗尽时排他创建失败并留下一个空文件。
+
+未执行：Linux CI 的单核/三核矩阵与 macOS CI 构建，合并前以 PR 的 CI 结果为准。
+
+**限制**
+
+- 排他创建不保证整个 `open` 无副作用：inode 建好之后若因 fd 或 file 表耗尽而失败，会留下一个空文件。`excltest` 把这一行为固定下来；要消除它需要先预留描述符并单独评审回滚。
+- `cp` 不是原子复制：大文件跨多个日志事务，断电不保证完整；源文件并发修改时不提供快照。
+- 不支持覆盖、递归、目录目标推断、权限与时间戳保留。
+- `O_EXCL` 只对 `open` 有效，`mkdir` 与 `mknod` 不接受这个标志。
 
 <a id="functional-fixes-2026-10-05"></a>
 

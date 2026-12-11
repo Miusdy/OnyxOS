@@ -457,12 +457,92 @@ def pwd(q):
     assert depth > 20, depth
 
 
+def cat_text(q, path):
+    # The first line of the output is the echoed command itself.
+    return "\n".join(command(q, f"/cat {path}").splitlines()[1:])
+
+
+def cp(q):
+    # Usage errors are 2, as for every command of batch 21.
+    assert "\nTEST RESULT /cp 2\n" in command(q, "testrun /cp")
+    assert "\nTEST RESULT /cp 2\n" in command(q, "testrun /cp a b c")
+
+    command(q, "cd /home/alice")
+
+    # An empty file copies to an empty file.
+    command(q, "/echo > empty.txt")
+    assert "\nTEST RESULT /cp 0\n" in command(q, "testrun /cp empty.txt empty.cpy")
+    output = command(q, "/ls -l empty.cpy")
+    assert re.search(r"^-rw-r--r-- 1 \d+ \d+ 0 empty\.cpy", output, re.M), output
+
+    # A file that spans several blocks copies byte for byte.
+    assert "\nTEST RESULT /cp 0\n" in command(q, "testrun /cp /README readme.cpy")
+    assert cat_text(q, "readme.cpy") == cat_text(q, "/README")
+
+    # An existing destination is refused and left exactly as it was.
+    before = cat_text(q, "readme.cpy")
+    assert "\nTEST RESULT /cp 1\n" in command(q, "testrun /cp /README readme.cpy")
+    assert cat_text(q, "readme.cpy") == before
+
+    # So is a directory or a missing path as the source.
+    assert "\nTEST RESULT /cp 1\n" in command(q, "testrun /cp /home/alice dir.cpy")
+    assert "\nTEST RESULT /cp 1\n" in command(q, "testrun /cp /no/such/file out.cpy")
+    assert "ls: cannot open dir.cpy" in command(q, "/ls dir.cpy")
+
+    # A destination that is a hard link to the source is refused too, and
+    # neither name changes.
+    command(q, "/ln /README alias.txt")
+    before_alias = cat_text(q, "alias.txt")
+    assert "\nTEST RESULT /cp 1\n" in command(q, "testrun /cp /README alias.txt")
+    assert cat_text(q, "alias.txt") == before_alias
+
+    # Concurrent creates of one name: exactly one wins.  The shell parses
+    # one command per line, so the three attempts are three background
+    # lines; each writes its result to its own file, because concurrent
+    # console writes interleave and would corrupt the counting.  Each line
+    # waits for its job number before the next is typed: three long lines
+    # sent at once overflow the console input buffer.
+    for i in range(3):
+        start = len(q.output)
+        q.cmd(f"testrun /cp /README race.dst > /r{i}.log &\n")
+        expect(q, start, r"\[\d+\] \d+", timeout=10)
+    statuses = []
+    deadline = time.monotonic() + 25
+    while len(statuses) < 3 and time.monotonic() < deadline:
+        statuses = []
+        for i in range(3):
+            # The losers write their diagnostic to the console after the
+            # prompt, so this must not require the prompt to come last.
+            output = command_async(q, f"/cat /r{i}.log")
+            match = re.search(r"TEST RESULT /cp (-?\d+)", output)
+            if match:
+                statuses.append(int(match.group(1)))
+        if len(statuses) < 3:
+            time.sleep(0.2)
+    assert sorted(statuses) == [0, 1, 1], statuses
+    command(q, "/echo sync")
+    assert cat_text(q, "race.dst") == cat_text(q, "/README")
+
+    # Running out of inodes or blocks is a failure, and it leaves no name
+    # behind when the create itself was refused.
+    n = 0
+    while n < 500:
+        output = command(q, f"echo x > /fillcp{n}")
+        if f"open /fillcp{n} failed" in output:
+            break
+        n += 1
+    else:
+        raise AssertionError("the image never filled up")
+    assert "\nTEST RESULT /cp 1\n" in command(q, "testrun /cp /README full.cpy")
+    assert "ls: cannot open /full.cpy" in command(q, "/ls /full.cpy")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cpus", type=int, choices=(1, 3), default=int(os.environ.get("CPUS", "3")))
     cases = {"syntax": syntax, "memory": memory, "append": append, "jobs": jobs,
              "lookup": lookup, "sleep": sleep_command, "status": status,
-             "script": script, "codes": codes, "pwd": pwd}
+             "script": script, "codes": codes, "pwd": pwd, "cp": cp}
     parser.add_argument("--case", choices=cases)
     args = parser.parse_args()
     h.config.cpus = args.cpus

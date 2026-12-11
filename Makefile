@@ -140,11 +140,24 @@ $U/_false: $U/false.o $U/usys.o
 	$(OBJDUMP) -S $@ > $U/false.asm
 	$(OBJDUMP) -t $@ | sed '1,/SYMBOL TABLE/d; s/ .* / /; /^$$/d' > $U/false.sym
 
-# These three link without the library, so they must not use static data:
+# These five link without the library, so they must not use static data:
 # the kernel does not set gp for user processes and gp-relative access
 # would fault.  -msmall-data-limit=0 keeps their data out of .sdata.
-$U/true.o $U/false.o $U/pwd.o: $U/%.o: $U/%.c
+$U/true.o $U/false.o $U/pwd.o $U/cp.o $U/excltest.o: $U/%.o: $U/%.c
 	$(CC) $(CFLAGS) -msmall-data-limit=0 -c -o $@ $<
+
+# excltest needs open/close/fstat/unlink and nothing else.
+$U/_excltest: $U/excltest.o $U/usys.o
+	$(LD) $(LDFLAGS) -N -e main -Ttext 0 -o $@ $U/excltest.o $U/usys.o
+	$(OBJDUMP) -S $@ > $U/excltest.asm
+	$(OBJDUMP) -t $@ | sed '1,/SYMBOL TABLE/d; s/ .* / /; /^$$/d' > $U/excltest.sym
+
+# cp needs open/read/write/close/fstat and nothing else, so it links the
+# same way: the library would add about 32 image blocks.
+$U/_cp: $U/cp.o $U/usys.o
+	$(LD) $(LDFLAGS) -N -e main -Ttext 0 -o $@ $U/cp.o $U/usys.o
+	$(OBJDUMP) -S $@ > $U/cp.asm
+	$(OBJDUMP) -t $@ | sed '1,/SYMBOL TABLE/d; s/ .* / /; /^$$/d' > $U/cp.sym
 
 # pwd needs open/read/close/fstat/write and nothing else, so it links
 # the same way: the library would add about 32 image blocks.
@@ -188,6 +201,8 @@ UPROGS=\
 	$U/_true\
 	$U/_false\
 	$U/_pwd\
+	$U/_cp\
+	$U/_excltest\
 	$U/_sleep\
 	$U/_ps\
 	$U/_free\

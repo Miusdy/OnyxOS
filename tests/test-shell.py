@@ -264,11 +264,82 @@ def status(q):
     assert "\nhit\n" in output, output
 
 
+def script(q):
+    # /etc/rc runs before the first login.  In a freshly built image it is
+    # the only thing that creates /tmp: the DevLink agent exits at its
+    # first read when make qemu has no virtio-serial device, before its own
+    # mkdir.
+    output = command(q, "/ls /")
+    assert re.search(r"^tmp +\d+ +\d+ +\d+$", output, re.M), output
+    output = command(q, "/ls -l /etc/rc")
+    assert re.search(r"^-rwxr-xr-x 1 0 0 \d+ rc *$", output, re.M), output
+
+    command(q, "cd /")
+    # Without "#!" the shell still runs a file given as its argument.
+    command(q, "echo echo plain-ok > plain.sh")
+    assert "\nplain-ok\n" in command(q, "/sh plain.sh")
+
+    # A script run through the shell skips its "#!" line and comments
+    # instead of trying to execute them.
+    command(q, "echo #!/sh > note.sh")
+    command(q, "echo # a comment >> note.sh")
+    command(q, "echo echo note-ok >> note.sh")
+    output = command(q, "/sh note.sh")
+    assert "\nnote-ok\n" in output, output
+    assert "failed" not in output, output
+
+    # With "#!" the kernel runs the interpreter and passes the script path
+    # plus the caller's arguments.
+    command(q, "echo #!/sh > s.sh")
+    command(q, "echo echo shebang-ok >> s.sh")
+    command(q, "/chmod 755 s.sh")
+    assert "\nshebang-ok\n" in command(q, "./s.sh")
+
+    # The single argument on the "#!" line comes first, then the script
+    # path, then the caller's arguments.
+    command(q, "echo #!/echo hi > arg.sh")
+    command(q, "/chmod 755 arg.sh")
+    output = command(q, "./arg.sh tail")
+    assert "\nhi ./arg.sh tail\n" in output, output
+
+    # A script reports the status of its last command.
+    command(q, "echo /nope > fail.sh")
+    assert "\n127\n" in command(q, "/sh fail.sh; /echo $?")
+
+    # A file the caller may not execute is not run at all.
+    command(q, "echo #!/sh > noexec.sh")
+    output = command(q, "./noexec.sh")
+    assert "exec ./noexec.sh failed" in output, output
+
+    # A relative interpreter is refused: it would be resolved against a
+    # directory exec does not control.
+    command(q, "echo #!sh > rel.sh")
+    command(q, "/chmod 755 rel.sh")
+    assert "exec ./rel.sh failed" in command(q, "./rel.sh")
+
+    # So is an empty one.
+    command(q, "echo #! > empty.sh")
+    command(q, "/chmod 755 empty.sh")
+    assert "exec ./empty.sh failed" in command(q, "./empty.sh")
+
+    # Only one level is resolved: an interpreter that is itself a script
+    # is not an ELF program.
+    command(q, "echo #!/sh > inner.sh")
+    command(q, "/chmod 755 inner.sh")
+    command(q, "echo #!/inner.sh > outer.sh")
+    command(q, "/chmod 755 outer.sh")
+    assert "exec ./outer.sh failed" in command(q, "./outer.sh")
+
+    # An ELF program is unaffected.
+    assert "\nstill-elf\n" in command(q, "/echo still-elf")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cpus", type=int, choices=(1, 3), default=int(os.environ.get("CPUS", "3")))
     cases = {"syntax": syntax, "memory": memory, "append": append, "jobs": jobs,
-             "lookup": lookup, "sleep": sleep_command, "status": status}
+             "lookup": lookup, "sleep": sleep_command, "status": status,
+             "script": script}
     parser.add_argument("--case", choices=cases)
     args = parser.parse_args()
     h.config.cpus = args.cpus

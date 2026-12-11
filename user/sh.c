@@ -285,16 +285,21 @@ runcmd(struct cmd *cmd)
   exit(0);
 }
 
+// Read one line from in, which is the console unless the shell was
+// started with a script file.  Only the console gets a prompt: a script
+// must not print one between its commands.
 int
-getcmd(char *buf, int nbuf)
+getcmd(char *buf, int nbuf, int in)
 {
   int i = 0, n;
   char c;
-  write(2, "$ ", 2);
+  if (in == 0)
+    write(2, "$ ", 2);
   while (i + 1 < nbuf) {
-    n = read(0, &c, 1);
+    n = read(in, &c, 1);
     if (n < 0) {
-      write(2, "$ ", 2);
+      if (in == 0)
+        write(2, "$ ", 2);
       continue;
     }
     if (n == 0)
@@ -340,10 +345,10 @@ expandstatus(char *in, char *out, int max)
 }
 
 int
-main(void)
+main(int argc, char *argv[])
 {
   static char buf[100];
-  int fd;
+  int fd, in = 0;
 
   setpgid(0, getpid());
   tcsetpgrp(getpgid());
@@ -358,8 +363,18 @@ main(void)
     }
   }
 
+  // "sh file" reads its commands from a file, which is also how the
+  // kernel runs a "#!" script: the interpreter gets the script path as
+  // its first argument.
+  if (argc > 1) {
+    if ((in = open(argv[1], O_RDONLY)) < 0) {
+      fprintf(2, "sh: cannot open %s\n", argv[1]);
+      exit(1);
+    }
+  }
+
   // Read and run input commands.
-  while (getcmd(buf, sizeof(buf)) >= 0) {
+  while (getcmd(buf, sizeof(buf), in) >= 0) {
     if (strcmp(buf, "exit\n") == 0)
       exit(0);
     job_refresh();
@@ -367,6 +382,11 @@ main(void)
     while (*cmd == ' ' || *cmd == '\t')
       cmd++;
     if (*cmd == '\n') // is a blank command
+      continue;
+    // A script carries its "#!" line and comments; running one through
+    // the shell must not turn those into commands.  At the console "#"
+    // stays an ordinary character, as documented.
+    if (in && *cmd == '#')
       continue;
     if (cmd[0] == 'c' && cmd[1] == 'd' && cmd[2] == ' ') {
       // Chdir must be called by the parent, not the child.
@@ -430,7 +450,9 @@ main(void)
       }
     }
   }
-  exit(0);
+  // A script reports the status of its last command; an interactive
+  // shell that reaches end of input keeps exiting successfully.
+  exit(in ? laststatus : 0);
 }
 
 void

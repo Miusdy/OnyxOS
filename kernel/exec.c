@@ -8,8 +8,22 @@
 // For the ACC_* permission bits: exec asks whether the file may be
 // executed (see the check in kexec()).
 #include "fs.h"
+// For struct inode: a script is recognised by reading its first bytes
+// from the inode directly, before any program is loaded.
+#include "sleeplock.h"
+#include "file.h"
+#include "stat.h"
 #include "elf.h"
 
+// A file whose first two bytes are "#!" is a script: exec runs the
+// interpreter named on that first line instead, with the script path as
+// the first argument and the caller's remaining arguments after it.  Only
+// one level is resolved; an interpreter that is itself a script is not an
+// ELF file, so kexec_elf() rejects it.
+#define SHEBANG_LINE 128 // bytes of the first line that are examined
+#define SHEBANG_ARG  64  // bytes available for the optional argument
+
+static int kexec_elf(char *path, char **argv);
 static int loadseg(pde_t *, uint64, struct inode *, uint, uint);
 
 // map ELF permissions to PTE permission bits.
@@ -24,11 +38,138 @@ flags2perm(int flags)
   return perm;
 }
 
+// Read the first line of path.  Returns 1 when the file is a script,
+// filling interp with the interpreter path and arg with the optional
+// single argument (empty when the line has none); 0 when the file is not
+// a script, in which case kexec_elf() decides what happens to it; and -1
+// when it is a script that may not be run.
+static int
+shebang(char *path, char *line, char *interp, char *arg)
+{
+  struct inode *ip;
+  char *s, *e;
+  int n, i, newline = 0;
+
+  begin_op();
+  if ((ip = namei(path, mycred())) == 0) {
+    end_op();
+    return 0; // kexec_elf() reports the missing file
+  }
+  ilock(ip);
+  // Only a regular file can be a script, and it has to be executable in
+  // its own right before a single byte of it is read.
+  if (ip->type != T_FILE || ip->size < 2 || !perm_ok(ip, mycred(), ACC_X)) {
+    iunlockput(ip);
+    end_op();
+    return 0;
+  }
+  n = ip->size < SHEBANG_LINE ? ip->size : SHEBANG_LINE;
+  if (readi(ip, 0, (uint64)line, 0, n) != n) {
+    iunlockput(ip);
+    end_op();
+    return 0;
+  }
+  iunlockput(ip);
+  end_op();
+  line[n] = 0;
+
+  if (line[0] != '#' || line[1] != '!')
+    return 0;
+
+  for (i = 0; i < n; i++)
+    if (line[i] == '\n') {
+      newline = 1;
+      break;
+    }
+  // A first line that does not end inside the examined window cannot be
+  // told apart from a truncated one, so it is refused rather than cut.
+  if (!newline && n == SHEBANG_LINE)
+    return -1;
+
+  s = line + 2;
+  while (*s == ' ' || *s == '\t')
+    s++;
+  e = s;
+  while (*e && *e != ' ' && *e != '\t' && *e != '\n' && *e != '\r')
+    e++;
+  // The interpreter has to be an absolute path: a relative one would be
+  // resolved against a directory this call does not control.
+  if (e == s || *s != '/' || e - s >= MAXPATH)
+    return -1;
+  memmove(interp, s, e - s);
+  interp[e - s] = 0;
+
+  // Everything left on the line, trimmed, is one optional argument.
+  s = e;
+  while (*s == ' ' || *s == '\t')
+    s++;
+  e = s;
+  while (*e && *e != '\n' && *e != '\r')
+    e++;
+  while (e > s && (e[-1] == ' ' || e[-1] == '\t'))
+    e--;
+  if (e - s >= SHEBANG_ARG)
+    return -1;
+  memmove(arg, s, e - s);
+  arg[e - s] = 0;
+  return 1;
+}
+
 //
 // the implementation of the exec() system call
 //
 int
 kexec(char *path, char **argv)
+{
+  char *page, *interp, *arg, *line, **nargv;
+  int n, i, j, ret;
+
+  // One page holds everything a script needs: the interpreter path, the
+  // optional argument, the argv built for the interpreter and the bytes
+  // of the first line.
+  if ((page = kalloc()) == 0)
+    return -1;
+  interp = page;
+  arg = page + MAXPATH;
+  nargv = (char **)(page + MAXPATH + SHEBANG_ARG);
+  line = page + MAXPATH + SHEBANG_ARG + MAXARG * sizeof(char *);
+
+  n = shebang(path, line, interp, arg);
+  if (n <= 0) {
+    ret = n < 0 ? -1 : kexec_elf(path, argv);
+    kfree(page);
+    return ret;
+  }
+
+  // The interpreter gets its own path, the optional argument, the script
+  // path, and then the caller's arguments without argv[0].
+  j = 0;
+  nargv[j++] = interp;
+  if (arg[0])
+    nargv[j++] = arg;
+  nargv[j++] = path;
+  for (i = 1; argv && argv[i]; i++) {
+    if (j >= MAXARG - 1) {
+      kfree(page);
+      return -1;
+    }
+    nargv[j++] = argv[i];
+  }
+  nargv[j] = 0;
+
+  // An interpreter that is itself a script is not an ELF file, so this
+  // fails there: only one level of "#!" is resolved.
+  ret = kexec_elf(interp, nargv);
+  kfree(page);
+  return ret;
+}
+
+//
+// load path as an ELF program; this is kexec() once a script has been
+// resolved to its interpreter
+//
+static int
+kexec_elf(char *path, char **argv)
 {
   char *s, *last;
   int i, off;

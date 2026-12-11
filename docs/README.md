@@ -4,13 +4,13 @@ OnyxOS 是基于 xv6-riscv 的 64 位 RISC-V 操作系统。阶段按能力验�
 
 ## 开发进度
 
-以主线 `975e3a2` 为基准，阶段一至四已完成。批次 14–19 已交付宿主工具、trace、check、DevLink、采样剖析与故障注入。批次 20 已交付 sleep、命令查找与 rename/mv，剩余 Shell 条件执行与退出状态、shebang 和启动脚本。阶段五尚待整体验收。
+以主线 `975e3a2` 为基准，阶段一至四已完成。批次 14–19 已交付宿主工具、trace、check、DevLink、采样剖析与故障注入。批次 20 已交付 sleep、命令查找、rename/mv、Shell 条件执行与退出状态、shebang 和启动脚本。阶段五已完成整体验收，见[阶段五整体验收](#stage5-validation)。
 
 构建入口和功能概览见[项目首页](../README.md)，开发环境、格式与提交要求见[贡献约定](../AGENTS.md)。下文验收结果对应各自记录的版本，计划章节中的命令和接口可能尚未实现。
 
 ## 阅读导航
 
-**能力范围与阶段验收**　[OnyxOS 能力路线图](#minios-roadmap) · [阶段一进度与验证记录](#stage1-validation) · [阶段三验证接口与结果](#stage3-validation) · [阶段四：虚拟内存方向](#stage4-validation)
+**能力范围与阶段验收**　[OnyxOS 能力路线图](#minios-roadmap) · [阶段一进度与验证记录](#stage1-validation) · [阶段三验证接口与结果](#stage3-validation) · [阶段四：虚拟内存方向](#stage4-validation) · [阶段五整体验收](#stage5-validation)
 
 **实施记录与回归**　[批次实施记录](#batches) · [功能检查修复日志（2026-10-05）](#functional-fixes-2026-10-05) · [项目完整性审计](#integrity-audit)
 
@@ -413,6 +413,34 @@ CPUS=3 python3.12 tests/test-stage3.py
 最终专项汇总：`1791079461015535000-summary.json`（单核）、`1791079485758205000-summary.json`（三核）；完整 usertests 汇总：`1791079561228562000-summary.json`（单核）、`1791079703838838000-summary.json`（三核）。原始串口记录、CPU 配置和 JSON 汇总由测试框架保存在 `test-results/`（不入库）。远端 CI 状态以 GitHub Actions 为准，本地验收不代表远端 CI 已通过。
 
 后续完整性审计补充了最大文件（266 KiB）完整映射与最后半页的回归，并修复长度过早取整导致的拒绝；本次复测结果见[项目完整性审计](#integrity-audit)。
+
+<a id="stage5-validation"></a>
+
+### 阶段五整体验收
+
+范围：批次 14–20 全部交付后，对开发环境能力（宿主工具、trace、check、DevLink、采样剖析、故障注入）和 Shell 可用性（`rename`/`mv`、`sleep`、命令查找、`$?`、`&&`/`||`、shebang、`/etc/rc`）做一次整体验收。本次只补齐 20.3 的 shebang 与 `/etc/rc`，其余能力各自的验收记录见[批次实施记录](#batches)。
+
+环境：macOS 27.2.1（arm64）、QEMU 11.1.4、riscv64-elf-gcc 16.2.0、Python 3.12.16、clang-format 21.1.8。
+
+命令：`make test`，即 `test-common` → `test-guest CPUS=1` → `test-guest CPUS=3`，串行执行。
+
+| 项目 | CPUS=1 | CPUS=3 |
+| --- | --- | --- |
+| `test-harness.py` | 21 项通过 | 同左（宿主，不分核） |
+| `test-auth.py` | 1 项通过 | 同左 |
+| `test-tools.py --qemu` | 38 项通过 | 同左 |
+| `test-stage3.py` | 2/2（`test_login`、`test_invalid_images`） | 2/2 |
+| `test-shell.py` | 8/8（syntax / memory / append / jobs / lookup / sleep / status / script） | 8/8 |
+| `test-xv6.py dedicated` | 17 项全部 PASS | 17 项全部 PASS |
+| `test-devlink.py` | 8 项全部 PASS | 8 项全部 PASS |
+| `test-xv6.py usertests` | `ALL TESTS PASSED`，128.6 秒 | `ALL TESTS PASSED`，125.1 秒 |
+| `test-xv6.py crash` | PASS，5.2 秒 | PASS，5.4 秒 |
+
+`dedicated` 中最慢的三个用例（单核 / 三核）：`fslimit` 27.1 s / 27.3 s、`tracetest` 16.2 s / 16.4 s、`priotest` 7.3 s / 7.4 s，其余均低于 7 秒；与批次 13 后的基线对照没有可见回退。
+
+本次新增的 `script` 用例覆盖：启动脚本在登录前创建 `/tmp`、`/etc/rc` 为 root 所有且模式 `0755`、`sh file`、shebang 直接执行、解释器参数顺序、脚本退出状态，以及不可执行、相对解释器、空解释器、嵌套脚本四类拒绝。
+
+未执行：Linux CI 的单核/三核矩阵与 macOS CI 构建。按 `AGENTS.md`，macOS 本地通过不能代替 Linux 完整回归，合并前以 PR 的 CI 结果为准。
 
 ## 实施记录与回归
 
@@ -1122,6 +1150,53 @@ macOS arm64 的 QEMU 单核、三核均通过全部 6 项 Shell 测试。新增�
 - 不引入 `PATH`：命令查找只多试一次 `/name`，仍是“根目录为主”的模型；
 - 初版镜像中新增 `sleep` 后多用约 42 块，3200 块的镜像剩余 632 块；
 - 命令查找优先当前目录的同名文件，这是“先按原样”的必然结果，已在 PR 说明中记录。
+
+##### 批次 20.3 — shebang 与 `/etc/rc`
+
+`$?` 与 `&&`/`||` 已由主线提交 `e0b1f1c`、`1ea5549`、`20c2095` 交付；本批补齐 20.3 剩下的两项：内核识别 `#!`，以及 `init` 在登录前执行 `/etc/rc`。不新增系统调用，不改磁盘格式，不改既有系统调用的语义。
+
+**交付**
+
+| 文件 | 内容 |
+| --- | --- |
+| `kernel/exec.c` | `kexec()` 先读目标文件首行：以 `#!` 开头的普通文件改为执行解释器，argv 依次是解释器、该行上的可选单个参数、脚本路径、调用者除 `argv[0]` 以外的参数；原实现改名 `kexec_elf()` |
+| `user/sh.c` | `main` 接受脚本路径，`getcmd()` 从指定 fd 读取；脚本模式不打印提示符、跳过以 `#` 开头的行，读到文件末尾时以最后一条命令的状态退出 |
+| `user/init.c` | 启动 `login` 之前执行一次 `/etc/rc`（由 `sh` 解释，文件不存在时跳过），失败只打印一行 |
+| `mkfs/mkfs.c` | 生成 `/etc/rc`：属主 root、模式 `0755`，内容是创建 `/tmp` |
+| `tests/test-shell.py` | 新增 `script` 用例，覆盖启动脚本、`sh file`、shebang、解释器参数、退出状态与四类拒绝 |
+| `README.md`、`USER_GUIDE.md`、`docs/README.md` | 脚本与启动脚本的行为、限制和验收记录 |
+
+**设计取舍**
+
+1. **只解析一层。** 解释器本身是脚本时，`kexec_elf()` 因不是 ELF 而失败；不为脚本解释器再递归，避免循环与栈增长。
+2. **解释器必须是绝对路径。** 相对路径会依赖调用者的当前目录，`exec` 在这里没有控制权，直接拒绝。
+3. **先查执行权限再读字节。** 与 `kexec_elf()` 一致：文件对调用者不可执行时连首行都不读。
+4. **首行窗口固定 128 字节。** 窗口内没有换行就拒绝，不把被截断的行当成完整解释器；可选参数上限 64 字节，超出同样拒绝。
+5. **缓冲区用一页 `kalloc`，不放在内核栈上。** 内核栈只有一页，`kexec` 已有的栈帧不能再压约 700 字节；每次调用分配并释放，不用静态缓冲区，多核并发安全。
+6. **`init` 用 `sh /etc/rc` 而不是直接 `exec`。** 这样脚本不依赖 `#!`，被改写成普通文本也能执行；`#!` 仍然让用户可以直接运行带首行的脚本。
+7. **脚本模式跳过 `#` 开头的行。** Shell 没有注释语法，`sh file` 遇到 `#!` 首行或注释行会把它们当命令执行，输出里的 `failed` 还会让 `crash` 用例误判。控制台仍把 `#` 当普通字符，既有行为不变。
+8. **`/etc/rc` 的默认内容容忍二次启动。** `/tmp` 已在镜像里时 `mkdir` 失败，`|| echo` 打印一行，不影响登录。
+
+**验收结果**
+
+环境与完整链路见[阶段五整体验收](#stage5-validation)。与本批直接相关的证据：
+
+| 检查 | 结果 |
+| --- | --- |
+| `test-shell.py --case script`（单核 / 三核） | PASS |
+| `test-xv6.py crash`（单核 / 三核） | PASS，5.2 s / 5.4 s |
+| 完整 `usertests`（单核 / 三核） | `ALL TESTS PASSED`，128.6 s / 125.1 s |
+| `tools/onyxfs.py fsck fs.img` | clean，退出码 0 |
+| `tools/onyxfs.py stat fs.img /etc/rc` | `mode 0o0755`、`uid 0`、`size 176` |
+
+镜像：新增 `/etc/rc` 后 `balloc: first 2746`，3200 块中余 454 块，inode 用量加 1。
+
+**限制**
+
+- `#!` 只解析一层，解释器必须是绝对路径，首行只能带一个可选参数；
+- 脚本必须对调用者可执行；内核不检查读权限，解释器打开脚本时才可能因权限失败；
+- `sh` 的脚本模式不向脚本传递参数，脚本内没有变量、引号和通配符；
+- `/etc/rc` 每次启动只执行一次，不在每次重新登录时重跑。
 
 <a id="functional-fixes-2026-10-05"></a>
 

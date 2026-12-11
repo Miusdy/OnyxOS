@@ -357,6 +357,25 @@ directory(uint parent, const char *name, int uid, int mode)
   return ino;
 }
 
+// The startup script init runs once before the first login (batch 20.3).
+// It is root-owned and 0755, so ordinary users can read and run it but
+// not change it, and it starts with "#!" so it can also be executed
+// directly.  Every command tolerates a second boot: /tmp is already in
+// the image then, and mkdir failing only prints a line.
+static void
+rc_init(uint etc)
+{
+  static const char script[] =
+    "#!/sh\n"
+    "# OnyxOS startup script: init runs it once, before the first login.\n"
+    "# A failing command prints a line and does not block boot.\n"
+    "mkdir /tmp || echo rc: /tmp already exists\n";
+  uint ino = ialloc(T_FILE, 0755);
+
+  entry(etc, ino, "rc");
+  iappend(ino, (void *)script, sizeof(script) - 1);
+}
+
 void
 accounts_init(uint root)
 {
@@ -384,6 +403,7 @@ accounts_init(uint root)
   uint ino = ialloc(T_FILE, 0600);
   entry(etc, ino, "passwd");
   iappend(ino, &db, sizeof(db));
+  rc_init(etc);
   uint home = directory(root, "home", 0, 0755);
   directory(home, "alice", 1001, 0700);
   directory(home, "bob", 1002, 0700);

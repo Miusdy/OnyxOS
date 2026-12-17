@@ -257,6 +257,17 @@ class QEMU(object):
                 return False
             time.sleep(0.1)
 
+def wait_new(q, start, pattern, timeout=30):
+    # Wait for a pattern in what arrived after `start`; monitor() would
+    # also match output the session already had.
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        q.read()
+        if re.search(pattern, q.output[start:], re.M):
+            return
+        time.sleep(0.05)
+    raise RuntimeError(f"expected {pattern!r}: {q.output[start:]!r}")
+
 def crash_log():
     with QEMU(True, control=True) as q:
         q.wait_shell()
@@ -305,10 +316,18 @@ def crash_rename():
              str(script), "rename-loop.sh"], check=True)
     with QEMU(False, control=True) as q:
         q.wait_shell()
+        # monitor() matches any line of the session, including the prompt
+        # wait_shell() already saw, so these waits look at what arrived
+        # after the command was sent.  The content has to be on disk
+        # before the loop starts: otherwise the transaction caught below
+        # could be the write itself, and the file would come back empty.
+        start = len(q.output)
         q.cmd("/echo payload > /ra\n")
-        # The file and its transaction are settled before the loop starts,
-        # so the transaction caught below belongs to a rename.
-        q.monitor(r"\$ *$", timeout=30)
+        wait_new(q, start, r"\$ *$")
+        start = len(q.output)
+        q.cmd("/cat /ra\n")
+        wait_new(q, start, "payload")
+        start = len(q.output)
         q.cmd("/sh /rename-loop.sh &\n")
         q.crash_in_log()
 

@@ -638,13 +638,61 @@ def mv(q):
     assert "ls: cannot open p" not in command(q, "/ls p")
 
 
+def expand(q):
+    command(q, "cd /home/alice")
+
+    # Quotes are removed and keep spaces and shell symbols together.
+    assert "\na b c\n" in command(q, '/echo "a b" c')
+    assert "\nx  y\n" in command(q, "/echo 'x  y'")
+    assert "\nabc\n" in command(q, '/echo a"b"c')
+    assert "\na;b\n" in command(q, '/echo "a;b"')
+    # Nothing is substituted inside single quotes.
+    assert "\n$?\n" in command(q, "/echo '$?'")
+    # A quote that is never closed is a syntax error.
+    output = command(q, '/echo "unterminated')
+    assert "sh: " in output, output
+
+    # Variables live in this shell; exec() has no environment block.
+    command(q, "export NAME=world")
+    assert "\nhello world\n" in command(q, "/echo hello $NAME")
+    assert "\nworld\n" in command(q, '/echo "$NAME"')
+    assert "\n$NAME\n" in command(q, "/echo '$NAME'")
+    assert "\n end\n" in command(q, "/echo $UNSET end")
+    assert "\nNAME=world\n" in command(q, "export")
+    # An invalid assignment is a usage error and leaves the table alone.
+    command(q, "export 1x=2")
+    assert "\n2\n" in command(q, "/echo $?"), "an invalid export is not 2"
+    assert "\nNAME=world\n" in command(q, "export")
+    # $? still expands inside double quotes.
+    command(q, "/nope")
+    assert "\n127\n" in command(q, '/echo "$?"')
+
+    # Patterns expand against the directory, sorted by name.
+    command(q, "/echo a1 > a1")
+    command(q, "/echo a2 > a2")
+    command(q, "/echo b1 > b1")
+    output = command(q, "/echo a*")
+    assert "\na1 a2\n" in output, output
+    output = command(q, "/echo ?1")
+    assert "\na1 b1\n" in output, output
+    # A quoted pattern is literal, and so is one that matches nothing.
+    assert "\n*\n" in command(q, '/echo "*"')
+    assert "\nzz*\n" in command(q, "/echo zz*")
+    # A directory prefix is kept.
+    command(q, "/mkdir sub")
+    command(q, "/echo x > sub/one.txt")
+    command(q, "/echo x > sub/two.txt")
+    output = command(q, "/echo sub/*.txt")
+    assert "sub/one.txt sub/two.txt" in output, output
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cpus", type=int, choices=(1, 3), default=int(os.environ.get("CPUS", "3")))
     cases = {"syntax": syntax, "memory": memory, "append": append, "jobs": jobs,
              "lookup": lookup, "sleep": sleep_command, "status": status,
              "script": script, "codes": codes, "pwd": pwd, "cp": cp,
-             "umask": umask_case, "mv": mv}
+             "umask": umask_case, "mv": mv, "expand": expand}
     parser.add_argument("--case", choices=cases)
     args = parser.parse_args()
     h.config.cpus = args.cpus

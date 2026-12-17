@@ -4,6 +4,8 @@
 #include "user/user.h"
 #include "kernel/fcntl.h"
 #include "kernel/param.h"
+// For struct dirent and DIRSIZ: globbing reads directories directly.
+#include "kernel/fs.h"
 
 // Parsed command representation
 #define EXEC  1
@@ -31,8 +33,63 @@ static int laststatus;
 // process can change it, so a local copy is always accurate.
 static int shellmask;
 
-// Expanded argument buffers: one per argv slot, alive for the exec.
-static char expbuf[MAXARGS][256];
+// Shell variables (batch 25).  exec() has no environment block, so a
+// variable only lives in this shell: a child process never sees it.
+#define MAXVARS 16
+#define VARNAME 32
+#define VARVAL  96
+
+static struct {
+  char name[VARNAME];
+  char value[VARVAL];
+} vars[MAXVARS];
+static int nvars;
+
+static int
+isnamestart(int c)
+{
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
+}
+
+static int
+isnamechar(int c)
+{
+  return isnamestart(c) || (c >= '0' && c <= '9');
+}
+
+static char *
+lookupvar(char *name, int len)
+{
+  int i;
+
+  for (i = 0; i < nvars; i++)
+    if (strlen(vars[i].name) == len && memcmp(vars[i].name, name, len) == 0)
+      return vars[i].value;
+  return 0;
+}
+
+// Set a variable, replacing an existing one.  -1 when the name or the
+// value does not fit, or the table is full.
+static int
+setvar(char *name, int len, char *value)
+{
+  int i;
+
+  if (len <= 0 || len >= VARNAME || strlen(value) >= VARVAL)
+    return -1;
+  for (i = 0; i < nvars; i++)
+    if (strlen(vars[i].name) == len && memcmp(vars[i].name, name, len) == 0) {
+      strcpy(vars[i].value, value);
+      return 0;
+    }
+  if (nvars == MAXVARS)
+    return -1;
+  memmove(vars[nvars].name, name, len);
+  vars[nvars].name[len] = 0;
+  strcpy(vars[nvars].value, value);
+  nvars++;
+  return 0;
+}
 
 // Print a mask as four octal digits, the way umask(1) does.
 static void
@@ -164,7 +221,8 @@ struct logiccmd {
 int fork1(void); // Fork but panics on failure.
 void panic(char *);
 void freeparse(void);
-static void expandstatus(char *, char *, int);
+static int expand(char *, char *, int, int *);
+static int globarg(char *, char **, int);
 struct cmd *parsecmd(char *);
 void runcmd(struct cmd *) __attribute__((noreturn));
 
@@ -187,39 +245,66 @@ runcmd(struct cmd *cmd)
   default:
     panic("runcmd");
 
-  case EXEC:
+  case EXEC: {
+    char *args[MAXARG];
+    int nargs = 0;
+
     ecmd = (struct execcmd *)cmd;
     if (ecmd->argv[0] == 0)
       exit(1);
-    // Substitute "$?" now, not when the line was parsed: in
+    // Arguments are expanded now, not when the line was parsed: in
     // "a; echo $?" the right side must see what a just exited with.
     for (i = 0; ecmd->argv[i]; i++) {
-      char *p = ecmd->argv[i];
+      char *buf = malloc(MAXPATH);
+      int globbed = 0, n;
 
-      while (*p && !(p[0] == '$' && p[1] == '?'))
-        p++;
-      if (*p) {
-        expandstatus(ecmd->argv[i], expbuf[i], sizeof(expbuf[i]));
-        ecmd->argv[i] = expbuf[i];
+      if (buf == 0) {
+        fprintf(2, "sh: out of memory\n");
+        exit(1);
       }
+      if (expand(ecmd->argv[i], buf, MAXPATH, &globbed) < 0) {
+        fprintf(2, "sh: argument too long\n");
+        exit(1);
+      }
+      if (!globbed) {
+        if (nargs >= MAXARG - 1) {
+          fprintf(2, "sh: too many arguments\n");
+          exit(1);
+        }
+        args[nargs++] = buf;
+        continue;
+      }
+      n = globarg(buf, args + nargs, MAXARG - 1 - nargs);
+      if (n < 0) {
+        fprintf(2, "sh: too many arguments\n");
+        exit(1);
+      }
+      if (n == 0) { // nothing matched: the pattern stays as it is
+        args[nargs++] = buf;
+        continue;
+      }
+      nargs += n;
     }
-    exec(ecmd->argv[0], ecmd->argv);
+    args[nargs] = 0;
+
+    exec(args[0], args);
     // A bare name is first tried as given, relative to the working
     // directory, and then as a program in the root directory.  Names that
     // contain '/' are explicit and are not retried, so `./ls' and `/ls'
     // keep their usual meaning.
-    if (strchr(ecmd->argv[0], '/') == 0) {
+    if (strchr(args[0], '/') == 0) {
       // Keep the path buffer off the stack used by recursive runcmd calls.
       static char path[MAXPATH];
 
-      if (strlen(ecmd->argv[0]) + 1 < MAXPATH) {
+      if (strlen(args[0]) + 1 < MAXPATH) {
         path[0] = '/';
-        strcpy(path + 1, ecmd->argv[0]);
-        exec(path, ecmd->argv);
+        strcpy(path + 1, args[0]);
+        exec(path, args);
       }
     }
-    fprintf(2, "exec %s failed\n", ecmd->argv[0]);
+    fprintf(2, "exec %s failed\n", args[0]);
     exit(127);
+  }
 
   case REDIR:
     rcmd = (struct redircmd *)cmd;
@@ -330,36 +415,183 @@ getcmd(char *buf, int nbuf, int in)
   return 0;
 }
 
-// Replace every "$?" with the last exit status.  This shell has no
-// quoting, so the substitution also happens inside what would otherwise
-// be quotes; that is the documented behaviour, not an accident.
-static void
-expandstatus(char *in, char *out, int max)
+static int
+appendstatus(char *out, int *i, int max)
 {
   char num[12];
-  int i = 0, n;
-  uint v;
+  int n = 0;
+  uint v = (uint)laststatus;
 
-  while (*in && i + 1 < max) {
-    if (in[0] == '$' && in[1] == '?') {
-      v = (uint)laststatus;
-      n = 0;
-      if (laststatus < 0) {
-        out[i++] = '-';
-        v = 0U - v;
-      }
-      do {
-        num[n++] = '0' + v % 10;
-        v /= 10;
-      } while (v > 0 && n < (int)sizeof(num));
-      while (n > 0 && i + 1 < max)
-        out[i++] = num[--n];
-      in += 2;
+  if (laststatus < 0) {
+    if (*i + 1 >= max)
+      return -1;
+    out[(*i)++] = '-';
+    v = 0U - v;
+  }
+  do {
+    num[n++] = '0' + v % 10;
+    v /= 10;
+  } while (v > 0 && n < (int)sizeof(num));
+  while (n > 0) {
+    if (*i + 1 >= max)
+      return -1;
+    out[(*i)++] = num[--n];
+  }
+  return 0;
+}
+
+// Expand one raw argument: quotes are removed, "$?" and "$NAME" are
+// substituted, and *glob is set when an unquoted '*' or '?' is left.
+// Nothing is substituted inside single quotes; inside double quotes
+// substitution happens but the result is not globbed.  Returns -1 when
+// the result does not fit in max bytes.
+static int
+expand(char *in, char *out, int max, int *glob)
+{
+  int i = 0;
+  char quote = 0, c;
+
+  *glob = 0;
+  while ((c = *in) != 0) {
+    if (quote && c == quote) { // closing quote
+      quote = 0;
+      in++;
       continue;
     }
-    out[i++] = *in++;
+    if (!quote && (c == '"' || c == '\'')) { // opening quote
+      quote = c;
+      in++;
+      continue;
+    }
+    if (c == '$' && quote != '\'') {
+      if (in[1] == '?') {
+        if (appendstatus(out, &i, max) < 0)
+          return -1;
+        in += 2;
+        continue;
+      }
+      if (isnamestart(in[1])) {
+        int n = 2;
+        char *v;
+
+        while (isnamechar(in[n]))
+          n++;
+        if ((v = lookupvar(in + 1, n - 1)) != 0) {
+          while (*v) {
+            if (i + 1 >= max)
+              return -1;
+            out[i++] = *v++;
+          }
+        }
+        in += n;
+        continue;
+      }
+      // A '$' that starts nothing is an ordinary character.
+    }
+    if (!quote && (c == '*' || c == '?'))
+      *glob = 1;
+    if (i + 1 >= max)
+      return -1;
+    out[i++] = c;
+    in++;
   }
   out[i] = 0;
+  return 0;
+}
+
+// Does name match the pattern?  '*' stands for any run of characters and
+// '?' for exactly one; there are no character classes and no escapes.
+static int
+matchpattern(char *pat, char *name)
+{
+  if (*pat == 0)
+    return *name == 0;
+  if (*pat == '*') {
+    int i;
+
+    for (i = 0;; i++) {
+      if (matchpattern(pat + 1, name + i))
+        return 1;
+      if (name[i] == 0)
+        return 0;
+    }
+  }
+  if (*name == 0)
+    return 0;
+  if (*pat == '?' || *pat == *name)
+    return matchpattern(pat + 1, name + 1);
+  return 0;
+}
+
+// Expand a pattern against the directory it names.  Writes up to max
+// malloc'ed paths into out, sorted by name, and returns how many there
+// are: 0 when nothing matched, -1 when there is no room for them.
+static int
+globarg(char *arg, char **out, int max)
+{
+  char dir[MAXPATH], name[DIRSIZ + 1], path[MAXPATH];
+  char *pat, *slash = 0;
+  struct dirent de;
+  int fd, n = 0, i, j, plen;
+
+  if (max <= 0)
+    return -1;
+  for (i = 0; arg[i]; i++)
+    if (arg[i] == '/')
+      slash = &arg[i];
+  if (slash) {
+    plen = slash - arg + 1; // the prefix, including the slash
+    pat = slash + 1;
+    if (plen == 1) {
+      strcpy(dir, "/");
+    } else {
+      if (plen >= (int)sizeof(dir))
+        return 0;
+      memmove(dir, arg, plen - 1);
+      dir[plen - 1] = 0;
+    }
+  } else {
+    plen = 0;
+    pat = arg;
+    strcpy(dir, ".");
+  }
+
+  if ((fd = open(dir, O_RDONLY)) < 0)
+    return 0;
+  while (read(fd, &de, sizeof(de)) == sizeof(de)) {
+    if (de.inum == 0)
+      continue;
+    memmove(name, de.name, DIRSIZ);
+    name[DIRSIZ] = 0;
+    if (name[0] == '.' && (name[1] == 0 || (name[1] == '.' && name[2] == 0)))
+      continue;
+    if (!matchpattern(pat, name))
+      continue;
+    if (n == max) {
+      close(fd);
+      return -1;
+    }
+    if (plen + strlen(name) + 1 > (int)sizeof(path))
+      continue;
+    memmove(path, arg, plen);
+    strcpy(path + plen, name);
+    if ((out[n] = malloc(strlen(path) + 1)) == 0) {
+      close(fd);
+      return -1;
+    }
+    strcpy(out[n], path);
+    n++;
+  }
+  close(fd);
+
+  for (i = 1; i < n; i++) {
+    char *tmp = out[i];
+
+    for (j = i; j > 0 && strcmp(out[j - 1], tmp) > 0; j--)
+      out[j] = out[j - 1];
+    out[j] = tmp;
+  }
+  return n;
 }
 
 int
@@ -479,6 +711,51 @@ main(int argc, char *argv[])
           laststatus = 0;
         }
       }
+    } else if (hasprefix(cmd, "export") &&
+               (cmd[6] == '\n' || cmd[6] == 0 || cmd[6] == ' ')) {
+      // Builtin: list or set shell variables.  It has to run in this
+      // shell, and exec() has no environment block, so a variable is
+      // never visible to a child process.
+      char *arg = cmd + 6, *end, *eq, *buf;
+      int globbed = 0, ok = 1;
+
+      while (*arg == ' ' || *arg == '\t')
+        arg++;
+      end = arg + strlen(arg);
+      while (end > arg &&
+             (end[-1] == '\n' || end[-1] == ' ' || end[-1] == '\t'))
+        end--;
+      *end = 0;
+
+      if (*arg == 0) {
+        for (int i = 0; i < nvars; i++)
+          printf("%s=%s\n", vars[i].name, vars[i].value);
+        laststatus = 0;
+      } else {
+        eq = strchr(arg, '=');
+        if (eq != 0 && eq != arg && isnamestart(arg[0])) {
+          for (char *p = arg; p < eq; p++)
+            if (!isnamechar(*p))
+              ok = 0;
+        } else {
+          ok = 0;
+        }
+        if (!ok) {
+          fprintf(2, "sh: export: invalid assignment\n");
+          laststatus = 2;
+        } else if ((buf = malloc(MAXPATH)) == 0) {
+          fprintf(2, "sh: out of memory\n");
+          laststatus = 1;
+        } else if (expand(eq + 1, buf, MAXPATH, &globbed) < 0) {
+          fprintf(2, "sh: export: value too long\n");
+          laststatus = 1;
+        } else if (setvar(arg, eq - arg, buf) < 0) {
+          fprintf(2, "sh: export: too many variables or value too long\n");
+          laststatus = 1;
+        } else {
+          laststatus = 0;
+        }
+      }
     } else {
       struct cmd *parsed = parsecmd(cmd);
       if (parsed == 0)
@@ -541,6 +818,8 @@ fork1(void)
 static void *parseallocs[100];
 static int nparseallocs;
 static int parsefailed;
+// Set when gettoken() met a quote that is never closed.
+static int quoteerror;
 
 void
 freeparse(void)
@@ -694,8 +973,23 @@ gettoken(char **ps, char *es, char **q, char **eq)
     break;
   default:
     ret = 'a';
-    while (s < es && !strchr(whitespace, *s) && !strchr(symbols, *s))
-      s++;
+    while (s < es && !strchr(whitespace, *s) && !strchr(symbols, *s)) {
+      if (*s == '"' || *s == '\'') {
+        // A quoted run keeps its spaces and symbols; the quotes themselves
+        // stay in the token and are removed when the argument is expanded.
+        char quote = *s++;
+
+        while (s < es && *s != quote)
+          s++;
+        if (s >= es) {
+          quoteerror = 1;
+          break;
+        }
+        s++; // the closing quote
+      } else {
+        s++;
+      }
+    }
     break;
   }
   if (eq)
@@ -732,10 +1026,13 @@ parsecmd(char *s)
   struct cmd *cmd;
 
   parsefailed = 0;
+  quoteerror = 0;
   es = s + strlen(s);
   cmd = parseline(&s, es);
   peek(&s, es, "");
-  if (s != es)
+  if (quoteerror)
+    parseerror("unterminated quote");
+  else if (s != es)
     parseerror("syntax");
   if (parsefailed) {
     freeparse();

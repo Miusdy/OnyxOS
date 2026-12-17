@@ -291,6 +291,63 @@ def recover_orphan():
         q.monitor('^ireclaim', timeout=30)
         q.wait_shell()
 
+def crash_rename():
+    # The loop has to outlive the polling in crash_in_log(), so the
+    # script is written by the host tool instead of being typed through
+    # the console line by line.
+    if os.path.exists("fs.img"):
+        os.unlink("fs.img")
+    run(["make", "fs.img"], check=True)
+    with tempfile.TemporaryDirectory() as directory:
+        script = Path(directory) / "rename-loop.sh"
+        script.write_text("mv /ra /rb\nmv /rb /ra\n" * 300)
+        run([sys.executable, "tools/onyxfs.py", "put", "fs.img",
+             str(script), "rename-loop.sh"], check=True)
+    with QEMU(False, control=True) as q:
+        q.wait_shell()
+        q.cmd("/echo payload > /ra\n")
+        # The file and its transaction are settled before the loop starts,
+        # so the transaction caught below belongs to a rename.
+        q.monitor(r"\$ *$", timeout=30)
+        q.cmd("/sh /rename-loop.sh &\n")
+        q.crash_in_log()
+
+def recover_rename():
+    with QEMU() as q:
+        q.wait_shell()
+        statuses = []
+        for name in ("/ra", "/rb"):
+            # Both commands print the same line, so the second one cannot
+            # wait on monitor(): it would match the first one's output.
+            start = len(q.output)
+            q.cmd(f"testrun /cat {name}\n")
+            deadline = time.monotonic() + 30
+            match = None
+            while match is None and time.monotonic() < deadline:
+                q.read()
+                match = re.search(r"TEST RESULT /cat (-?\d+)", q.output[start:])
+                if match is None:
+                    time.sleep(0.05)
+            assert match, q.output[start:]
+            statuses.append(int(match.group(1)))
+        # One transaction, two directory entries: either the old name or
+        # the new one survives, never both and never neither.
+        assert sorted(statuses) == [0, 1], statuses
+        survivor = "/ra" if statuses[0] == 0 else "/rb"
+        start = len(q.output)
+        q.cmd(f"/cat {survivor}\n")
+        deadline = time.monotonic() + 30
+        while "payload" not in q.output[start:] and time.monotonic() < deadline:
+            q.read()
+            time.sleep(0.05)
+        assert "payload" in q.output[start:], q.output[start:]
+
+def test_rename():
+    print("Test recovery of a rename")
+    crash_rename()
+    recover_rename()
+    print("OK")
+
 def test_log():
     print("Test recovery of log")
     crash_log()
@@ -311,6 +368,7 @@ def test_dorphan():
 
 def test_crash():
     test_log()
+    test_rename()
     test_forphan()
     test_dorphan()
 
@@ -380,7 +438,8 @@ def main():
         selected = [args.testrex]
     else:
         funcs = {"usertests": test_usertests, "crash": test_crash,
-                 "log": test_log, "forphan": test_forphan, "dorphan": test_dorphan}
+                 "log": test_log, "rename": test_rename,
+                 "forphan": test_forphan, "dorphan": test_dorphan}
         selected = [name for name in funcs if re.search(args.testrex, "test_" + name)]
         if args.testrex in funcs:
             selected = [args.testrex]

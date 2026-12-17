@@ -296,7 +296,100 @@ bad:
   return -1;
 }
 
-// Rename a regular file inside one file system.
+// Read the ".." entry of a locked directory.
+static int
+readdotdot(struct inode *dp, uint *parent)
+{
+  struct dirent de;
+  uint off;
+
+  for (off = 0; off < dp->size; off += sizeof(de)) {
+    if (readi(dp, 0, (uint64)&de, off, sizeof(de)) != sizeof(de))
+      return -1;
+    if (de.inum != 0 && namecmp(de.name, "..") == 0) {
+      *parent = de.inum;
+      return 0;
+    }
+  }
+  return -1;
+}
+
+// Point the ".." entry of a locked directory at a new parent.
+static int
+writedotdot(struct inode *dp, uint parent)
+{
+  struct dirent de;
+  uint off;
+
+  for (off = 0; off < dp->size; off += sizeof(de)) {
+    if (readi(dp, 0, (uint64)&de, off, sizeof(de)) != sizeof(de))
+      return -1;
+    if (de.inum != 0 && namecmp(de.name, "..") == 0) {
+      de.inum = parent;
+      if (writei(dp, 0, (uint64)&de, off, sizeof(de)) != sizeof(de))
+        return -1;
+      return 0;
+    }
+  }
+  return -1;
+}
+
+// Is dp2 the directory ip itself, or somewhere inside it?  Walks ".."
+// from dp2 towards the root.  rename_unlink_lock is held, so no other
+// process can change a ".." while this runs; dp1 and dp2 are already
+// locked and are never locked again, which keeps the walk free of
+// deadlock.  Returns 1 when dp2 is inside ip, 0 when it is not, and -1
+// when the tree cannot be followed.
+static int
+inside(struct inode *dp1, struct inode *dp2, struct inode *ip)
+{
+  struct inode *cur = dp2, *next;
+  uint parent;
+  int owned = 0, r = 0, depth;
+
+  for (depth = 0; depth < 64; depth++) {
+    if (cur->inum == ip->inum) {
+      r = 1;
+      break;
+    }
+    if (readdotdot(cur, &parent) < 0) {
+      r = -1;
+      break;
+    }
+    if (parent == cur->inum) // the root's ".." points at itself
+      break;
+    // The parent of this level is the directory being moved: dp2 is inside
+    // it.  Checked before anything is locked, because ip is already held.
+    if (parent == ip->inum) {
+      r = 1;
+      break;
+    }
+    if (parent == 0 || parent >= sb.ninodes) {
+      r = -1;
+      break;
+    }
+    if (parent == dp1->inum)
+      next = dp1;
+    else if (parent == dp2->inum)
+      next = dp2;
+    else {
+      if ((next = iget(cur->dev, parent)) == 0) {
+        r = -1;
+        break;
+      }
+      ilock(next);
+    }
+    if (owned)
+      iunlockput(cur);
+    cur = next;
+    owned = (next != dp1 && next != dp2);
+  }
+  if (owned)
+    iunlockput(cur);
+  return r;
+}
+
+// Rename a file or a directory inside one file system.
 static int
 rename1(char *old, char *new, struct cred cred)
 {
@@ -332,7 +425,7 @@ rename1(char *old, char *new, struct cred cred)
     goto out;
   }
   ilock(ip);
-  if (ip->type != T_FILE || ip->nlink < 1) {
+  if ((ip->type != T_FILE && ip->type != T_DIR) || ip->nlink < 1) {
     iunlockput(ip);
     goto out;
   }
@@ -350,9 +443,27 @@ rename1(char *old, char *new, struct cred cred)
       iunlockput(ip);
       goto out;
     }
+    // Replacing an occupied name is only defined for regular files: a
+    // directory target would have to be empty and lose its own "..", so a
+    // directory move refuses a name that is already taken.
+    if (ip->type == T_DIR) {
+      iput(tgt);
+      iunlockput(ip);
+      goto out;
+    }
     ilock(tgt);
     if (tgt->type != T_FILE) {
       iunlockput(tgt);
+      iunlockput(ip);
+      goto out;
+    }
+  }
+
+  // A directory that changes parent must not land inside itself, and the
+  // new parent has to be able to take one more ".." link.  Nothing has been
+  // written yet, so refusing here leaves the tree exactly as it was.
+  if (ip->type == T_DIR && dp1 != dp2) {
+    if (dp2->nlink >= NLINK_MAX || inside(dp1, dp2, ip) != 0) {
       iunlockput(ip);
       goto out;
     }
@@ -375,6 +486,18 @@ rename1(char *old, char *new, struct cred cred)
   memset(&de, 0, sizeof(de));
   if (writei(dp1, 0, (uint64)&de, off1, sizeof(de)) != sizeof(de))
     panic("rename: writei source");
+
+  if (ip->type == T_DIR && dp1 != dp2) {
+    // The directory now lives under dp2: its ".." follows, and the link the
+    // old parent held for it moves to the new one.  All of it is inside the
+    // same transaction as the two directory entries above.
+    if (writedotdot(ip, dp2->inum) < 0)
+      panic("rename: writei dotdot");
+    dp1->nlink--;
+    iupdate(dp1);
+    dp2->nlink++;
+    iupdate(dp2);
+  }
 
   if (tgt != 0) {
     tgt->nlink--;

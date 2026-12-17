@@ -594,13 +594,57 @@ def umask_case(q):
     assert re.search(r"^-rw-rw-rw- ", output, re.M), output
 
 
+def mv(q):
+    command(q, "cd /home/alice")
+
+    # A regular file: rename, and a target that is already taken.
+    command(q, "/echo hello > a.txt")
+    assert "\nTEST RESULT /mv 0\n" in command(q, "testrun /mv a.txt b.txt")
+    assert "\nhello\n" in command(q, "/cat b.txt")
+    assert "ls: cannot open a.txt" in command(q, "/ls a.txt")
+    command(q, "/echo other > c.txt")
+    assert "\nTEST RESULT /mv 0\n" in command(q, "testrun /mv c.txt b.txt")
+    assert "\nother\n" in command(q, "/cat b.txt")
+
+    # Usage and missing source.
+    assert "\nTEST RESULT /mv 2\n" in command(q, "testrun /mv")
+    assert "\nTEST RESULT /mv 1\n" in command(q, "testrun /mv /no/such/file x")
+
+    # A directory keeps its parent: only the name changes.
+    command(q, "/mkdir d1")
+    command(q, "/echo inner > d1/f")
+    assert "\nTEST RESULT /mv 0\n" in command(q, "testrun /mv d1 d2")
+    assert "\ninner\n" in command(q, "/cat d2/f")
+    assert "ls: cannot open d1" in command(q, "/ls d1")
+
+    # A directory may change parent; its ".." follows, which is what
+    # pwd walks when it rebuilds the path.
+    command(q, "/mkdir p")
+    assert "\nTEST RESULT /mv 0\n" in command(q, "testrun /mv d2 p/d2")
+    assert "\ninner\n" in command(q, "/cat p/d2/f")
+    command(q, "cd p/d2")
+    assert "/home/alice/p/d2" in command(q, "/pwd")
+    command(q, "cd /home/alice")
+
+    # It may not move inside itself, and it may not take a name that is
+    # already taken -- by a file or by a directory.
+    assert "\nTEST RESULT /mv 1\n" in command(q, "testrun /mv p p/d2/loop")
+    assert "\ninner\n" in command(q, "/cat p/d2/f")
+    command(q, "/echo taken > taken.txt")
+    assert "\nTEST RESULT /mv 1\n" in command(q, "testrun /mv p taken.txt")
+    assert "\ntaken\n" in command(q, "/cat taken.txt")
+    command(q, "/mkdir occupied")
+    assert "\nTEST RESULT /mv 1\n" in command(q, "testrun /mv p occupied")
+    assert "ls: cannot open p" not in command(q, "/ls p")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cpus", type=int, choices=(1, 3), default=int(os.environ.get("CPUS", "3")))
     cases = {"syntax": syntax, "memory": memory, "append": append, "jobs": jobs,
              "lookup": lookup, "sleep": sleep_command, "status": status,
              "script": script, "codes": codes, "pwd": pwd, "cp": cp,
-             "umask": umask_case}
+             "umask": umask_case, "mv": mv}
     parser.add_argument("--case", choices=cases)
     args = parser.parse_args()
     h.config.cpus = args.cpus

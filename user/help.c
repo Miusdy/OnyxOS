@@ -73,8 +73,9 @@ static struct entry cmds[] = {
   {"files & text", "ln", "target linkname",
    "create a hard link", 0, 0},
   {"files & text", "mv", "source dest",
-   "rename a regular file",
-   "Only within this file system; directories are refused.", 1},
+   "rename a file or a directory",
+   "Only within this file system.  A directory may change parent, but not "
+   "into itself, and it may not take a name that already exists.", 1},
   {"files & text", "echo", "[text ...]",
    "print its arguments to stdout", 0, 0},
   {"files & text", "grep", "pattern [file ...]",

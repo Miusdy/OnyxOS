@@ -1,8 +1,9 @@
-// mv: rename a file.
+// mv: rename a file or a directory.
 //
-// Only regular files, only within this file system: rename() rejects
-// directories, so `mv dir1 dir2` fails with a message rather than walking
-// into ".." bookkeeping and loops.
+// Only within this file system.  A directory may change parent, in which
+// case its ".." follows; it may not be moved inside itself and it may not
+// take a name that already exists.  A regular file may replace an existing
+// regular file.
 
 #include "kernel/types.h"
 #include "user/user.h"

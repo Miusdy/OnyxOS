@@ -1,4 +1,4 @@
-// help: list the commands available in this miniOS image.
+// help: list the commands available in this OnyxOS image.
 //
 // xv6's shell has no built-in commands -- every command is a separate
 // program sitting in the root directory -- so making them discoverable
@@ -259,7 +259,7 @@ main(int argc, char *argv[])
       if (strcmp(cmds[i].name, argv[1]) == 0) {
         printf("%s %s\n", cmds[i].name, cmds[i].args);
         printf("  %s\n", cmds[i].desc);
-        printf("  %s\n", cmds[i].minios ? "added by miniOS" : "stock xv6");
+        printf("  %s\n", cmds[i].minios ? "added by OnyxOS" : "stock xv6");
         if (cmds[i].extra)
           printf("  %s\n", cmds[i].extra);
         exit(0);
@@ -269,7 +269,7 @@ main(int argc, char *argv[])
     exit(1);
   }
 
-  printf("miniOS help: %d commands (%d stock xv6, %d added by miniOS)\n",
+  printf("OnyxOS help: %d commands (%d stock xv6, %d added by OnyxOS)\n",
          visible, visible - nminios, nminios);
   printf("entries marked * are added by this project\n");
   printf("run 'help <command>' for a single entry\n\n");

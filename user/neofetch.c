@@ -34,7 +34,7 @@ main(int argc, char *argv[])
   printf("     +------------------------------+\n");
   printf("\n");
   printf("   user      : user\n");
-  printf("   os        : miniOS on xv6-riscv\n");
+  printf("   os        : OnyxOS on xv6-riscv\n");
   printf("   arch      : riscv64 (rv64gc)\n");
   printf("   cpus      : %ld online of %ld max\n", si.ncpu_online, si.ncpu_max);
   printf("   memory    : %ld MB total, %ld KB free\n",

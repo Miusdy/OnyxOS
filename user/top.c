@@ -90,10 +90,10 @@ main(int argc, char *argv[])
     // previous one.
     printf("\033[2J\033[H");
     if (iters)
-      printf("miniOS top   refresh %d/%d   uptime %d ticks   free %ld bytes\n",
+      printf("OnyxOS top   refresh %d/%d   uptime %d ticks   free %ld bytes\n",
              it + 1, iters, up, freemem());
     else
-      printf("miniOS top   refresh %d   uptime %d ticks   free %ld bytes\n",
+      printf("OnyxOS top   refresh %d   uptime %d ticks   free %ld bytes\n",
              it + 1, up, freemem());
     printf("pid  ppid state  vsz  rss  usr sys  dcpu  busy%%  name\n");
     for (i = 0; i < n; i++) {

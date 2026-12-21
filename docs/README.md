@@ -4,7 +4,7 @@ OnyxOS 是基于 xv6-riscv 的 64 位 RISC-V 操作系统。阶段按能力验�
 
 ## 开发进度
 
-以主线 `975e3a2` 为基准，阶段一至四已完成。批次 14–19 已交付宿主工具、trace、check、DevLink、采样剖析与故障注入。批次 20 已交付 sleep、命令查找、rename/mv、Shell 条件执行与退出状态、shebang 和启动脚本。阶段五已完成整体验收，见[阶段五整体验收](#stage5-validation)。批次 21 已交付命令退出状态与输出错误（基础功能 A），批次 22 已交付用户态 `pwd`（基础功能 B），批次 23 已交付 `O_EXCL` 与最小 `cp`（基础功能 C），批次 24 已交付 `umask`（基础功能 D），批次 25 已交付目录重命名、`rename` 崩溃恢复用例与 Shell 的引号、变量和通配符，批次 26 已交付 `check` 页表物理页引用审计（16.2）、DevLink 流式 `exec`（17.3）、`prof` 细粒度采样（18）以及 `writei`/`dirlink`/`log_commit` 故障注入（19 第二批），批次 27（可选）已交付娱乐功能 `toy`（fortune、postcard、maze、aquarium、life 与 selftest）及可选镜像 `fs-toys.img`，后续方向级工作见[未完成部分实施计划](next-plan.md)。
+以主线 `975e3a2` 为基准，阶段一至四已完成。批次 14–19 已交付宿主工具、trace、check、DevLink、采样剖析与故障注入。批次 20 已交付 sleep、命令查找、rename/mv、Shell 条件执行与退出状态、shebang 和启动脚本。阶段五已完成整体验收，见[阶段五整体验收](#stage5-validation)。批次 21 已交付命令退出状态与输出错误（基础功能 A），批次 22 已交付用户态 `pwd`（基础功能 B），批次 23 已交付 `O_EXCL` 与最小 `cp`（基础功能 C），批次 24 已交付 `umask`（基础功能 D），批次 25 已交付目录重命名、`rename` 崩溃恢复用例与 Shell 的引号、变量和通配符，批次 26 已交付 `check` 页表物理页引用审计（16.2）、DevLink 流式 `exec`（17.3）、`prof` 细粒度采样（18）以及 `writei`/`dirlink`/`log_commit` 故障注入（19 第二批），批次 27（可选）已交付娱乐功能 `toy`（fortune、postcard、maze、aquarium、life 与 selftest）及可选镜像 `fs-toys.img`。项目已于 2026-12-21 发布首个正式版本 **v1.0.0**（见 [CHANGELOG.md](../CHANGELOG.md)），后续方向级工作见[未完成部分实施计划](next-plan.md)。
 
 构建入口和功能概览见[项目首页](../README.md)，开发环境、格式与提交要求见[贡献约定](../AGENTS.md)。下文验收结果对应各自记录的版本，计划章节中的命令和接口可能尚未实现。
 

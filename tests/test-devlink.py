@@ -178,6 +178,57 @@ def main():
             raise RuntimeError("long stdout prefix was lost")
         ok("limits", "oversized upload refused, 32 KiB stdout preserved")
 
+        # Streaming exec: merged stdout+stderr arrives while the command is
+        # still running, so the first chunk must precede completion by
+        # roughly the sleep in the script.
+        client.put("/tmp/stream.sh", b"echo first\nsleep 2\necho second\n",
+                   0o755)
+        events = []
+        status, ticks, streamed, dropped = client.exec_stream(
+            ["sh", "/tmp/stream.sh"],
+            on_chunk=lambda chunk: events.append((time.monotonic(), chunk)),
+            timeout=30)
+        finished = time.monotonic()
+        merged = b"".join(chunk for _, chunk in events)
+        if status != 0 or merged != b"first\nsecond\n" or dropped != 0:
+            raise RuntimeError(
+                f"stream exec: status={status} streamed={streamed} "
+                f"dropped={dropped} output={merged!r}")
+        if streamed != len(merged):
+            raise RuntimeError(
+                f"stream count: says {streamed}, got {len(merged)}")
+        first_at = next((t for t, chunk in events if b"first" in chunk), None)
+        if first_at is None or finished - first_at < 0.5:
+            raise RuntimeError(
+                f"streamed output did not arrive early (events={events!r})")
+        ok("stream", f"first chunk {finished - first_at:.2f}s before exit")
+
+        # The streaming cap matches the 32 KiB non-streaming cap; extra
+        # bytes are drained and reported as dropped, not left to block the
+        # child on a full pipe.
+        chunks = []
+        status, ticks, streamed, dropped = client.exec_stream(
+            ["cat", "/tmp/long-output"], on_chunk=chunks.append, timeout=30)
+        data = b"".join(chunks)
+        if (status != 0 or streamed != 32768 or dropped != 40000 - 32768 or
+                data != b"x" * 32768):
+            raise RuntimeError(
+                f"stream limits: status={status} streamed={streamed} "
+                f"dropped={dropped} bytes={len(data)}")
+        ok("stream-limits", "32 KiB streamed, remainder reported as dropped")
+
+        # Failure status and stderr still reach the stream.
+        chunks = []
+        status, ticks, streamed, dropped = client.exec_stream(
+            ["no-such-program"], on_chunk=chunks.append, timeout=30)
+        errtext = b"".join(chunks)
+        if (status != 127 or b"exec no-such-program failed" not in errtext or
+                streamed != len(errtext)):
+            raise RuntimeError(
+                f"stream failure: status={status} streamed={streamed} "
+                f"output={errtext!r}")
+        ok("stream-failure", "status=127 and stderr preserved")
+
         typ, mode, _ = client.stat("/dev/agent")
         if typ != onyxctl.TYPE_DEVICE or mode != 0o600:
             raise RuntimeError(
@@ -215,6 +266,14 @@ def main():
         if cli.returncode or cli.stdout != b"cli\n":
             raise RuntimeError(f"onyxctl exec failed: {cli.stderr!r}")
         ok("cli-exec", "stdout and exit status preserved")
+        cli = subprocess.run([sys.executable, "tools/onyxctl.py", "--socket",
+                              socket_path, "exec", "--stream", "echo",
+                              "cli-stream"],
+                             capture_output=True, timeout=15)
+        if cli.returncode or cli.stdout != b"cli-stream\n":
+            raise RuntimeError(
+                f"onyxctl exec --stream failed: {cli.stderr!r}")
+        ok("cli-stream", "streamed stdout preserved")
 
     finally:
         if client:

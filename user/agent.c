@@ -10,15 +10,20 @@
 // Frame layout (little endian throughout):
 //
 //   magic   u32   0x58594e4f, the bytes "ONYX"
-//   type    u8    1 ping, 2 exec, 3 put, 4 get, 5 stat, 6 klog
+//   type    u8    1 ping, 2 exec, 3 put, 4 get, 5 stat, 6 klog,
+//                 7 exec-stream, 8 exec-stream chunk (responses use 8|0x80)
 //   flags   u8    bit 0: more frames follow for this request id
 //   length  u16   payload bytes in this frame, at most 4000
 //   id      u32   request id, echoed by the response
 //
 // Responses use the request type with bit 7 set.  A body larger than one
-// frame is split the same way.  The protocol only moves bytes; all file
-// access still goes through the kernel's permission checks, and the
-// device node itself is 0600 root.
+// frame is split the same way.  exec-stream (7) runs a command with stdout
+// and stderr merged into a pipe; each read is sent as an exec-stream chunk
+// (8|0x80) while the command runs, followed by the usual 16-byte exec
+// response (status, ticks, streamed bytes, dropped bytes).  The default
+// exec (2) keeps its temporary-file path and separate stdout/stderr.
+// The protocol only moves bytes; all file access still goes through the
+// kernel's permission checks, and the device node itself is 0600 root.
 
 #include "kernel/types.h"
 #include "kernel/stat.h"
@@ -32,17 +37,20 @@
 #define MAXPAYLOAD 4000
 #define REQMAX     (64 * 1024)
 #define OUTMAX     (32 * 1024)
+#define STREAMMAX  (32 * 1024)
 #define ARGMAX     32
 #define KLOGMAX    (16 * 1024)
 
-#define T_PING 1
-#define T_EXEC 2
-#define T_PUT  3
-#define T_GET  4
-#define T_STAT 5
-#define T_KLOG 6
-#define R_MASK 0x80
-#define F_MORE 1
+#define T_PING        1
+#define T_EXEC        2
+#define T_PUT         3
+#define T_GET         4
+#define T_STAT        5
+#define T_KLOG        6
+#define T_EXEC_STREAM 7
+#define T_EXEC_OUT    8
+#define R_MASK        0x80
+#define F_MORE        1
 
 static int fd = -1;
 static char req[REQMAX];
@@ -136,6 +144,26 @@ send_frame(int type, uint32 id, uchar *payload, int len)
   return 0;
 }
 
+// One streaming chunk.  F_MORE tells the host that more frames (chunks and
+// the final exec response) follow for this request id.
+static int
+send_chunk(uint32 id, uchar *payload, int len)
+{
+  uchar hdr[HDRSZ];
+
+  put32(hdr, MAGIC);
+  hdr[4] = T_EXEC_OUT | R_MASK;
+  hdr[5] = F_MORE;
+  hdr[6] = len;
+  hdr[7] = len >> 8;
+  put32(hdr + 8, id);
+  if (write_full(hdr, sizeof(hdr)) < 0)
+    return -1;
+  if (len > 0 && write_full(payload, len) < 0)
+    return -1;
+  return 0;
+}
+
 // -- requests -------------------------------------------------------------
 
 static void
@@ -179,36 +207,32 @@ slurp(char *path, char **out, int cap)
   return got;
 }
 
-static void
-do_exec(uint32 id, uchar *p, int len)
+// Arguments are length-prefixed slices of the frame, not C strings.  Fills
+// argv (NULL terminated) from the static store and returns argc, or -1 on a
+// malformed payload.
+static char argstore[1024];
+
+static int
+parse_argv(uchar *p, int len, char **argv)
 {
-  char *errname = "/dev/ag-output/stderr", *outname = "/dev/ag-output/stdout";
-  static char argstore[1024];
-  char *argv[ARGMAX + 1];
-  char fallback[64];
-  char *out = 0, *err = 0;
-  uchar *resp;
-  int argc, off = 0, i, outlen = 0, errlen = 0, used = 0;
-  uint64 t0, ticks;
-  int pid, st;
+  int argc, off = 0, i, used = 0;
 
   if (len < 2)
-    goto fail;
+    return -1;
   argc = get16(p);
   off = 2;
   if (argc < 1 || argc > ARGMAX)
-    goto fail;
-  // Arguments are length-prefixed slices of the frame, not C strings.
+    return -1;
   for (i = 0; i < argc; i++) {
     int alen;
 
     if (off + 2 > len)
-      goto fail;
+      return -1;
     alen = get16(p + off);
     off += 2;
     if (alen <= 0 || off + alen > len ||
         used + alen + 1 > (int)sizeof(argstore))
-      goto fail;
+      return -1;
     memmove(argstore + used, p + off, alen);
     argstore[used + alen] = 0;
     argv[i] = argstore + used;
@@ -216,6 +240,58 @@ do_exec(uint32 id, uchar *p, int len)
     off += alen;
   }
   argv[argc] = 0;
+  return argc;
+}
+
+// Exec in a forked child: try the name as given, then /<name>.  Never
+// returns.
+static void
+exec_prog(char **argv)
+{
+  char fallback[64];
+
+  exec(argv[0], argv);
+  if (argv[0][0] != '/') {
+    char *q = fallback;
+    *q++ = '/';
+    for (char *s = argv[0]; *s && q < fallback + sizeof(fallback) - 1; s++)
+      *q++ = *s;
+    *q = 0;
+    exec(fallback, argv);
+  }
+  fprintf(2, "agent: exec %s failed\n", argv[0]);
+  exit(127);
+}
+
+// The 16-byte exec response: status, ticks, then two counts whose meaning
+// depends on the request -- stdout/stderr lengths for T_EXEC, streamed and
+// dropped byte counts for T_EXEC_STREAM.
+static void
+send_exec_result(uint32 id, int status, uint32 ticks, uint32 outlen,
+                 uint32 errlen)
+{
+  uchar resp[16];
+
+  put32(resp, status);
+  put32(resp + 4, ticks);
+  put32(resp + 8, outlen);
+  put32(resp + 12, errlen);
+  send_frame(T_EXEC | R_MASK, id, resp, 16);
+}
+
+static void
+do_exec(uint32 id, uchar *p, int len)
+{
+  char *errname = "/dev/ag-output/stderr", *outname = "/dev/ag-output/stdout";
+  char *argv[ARGMAX + 1];
+  char *out = 0, *err = 0;
+  uchar *resp;
+  int outlen = 0, errlen = 0;
+  uint64 t0, ticks;
+  int pid, st;
+
+  if (parse_argv(p, len, argv) < 0)
+    goto fail;
 
   t0 = uptime();
   pid = fork();
@@ -229,17 +305,7 @@ do_exec(uint32 id, uchar *p, int len)
     close(2);
     if (open(errname, O_CREATE | O_TRUNC | O_WRONLY) < 0)
       exit(126);
-    exec(argv[0], argv);
-    if (argv[0][0] != '/') {
-      char *q = fallback;
-      *q++ = '/';
-      for (char *s = argv[0]; *s && q < fallback + sizeof(fallback) - 1; s++)
-        *q++ = *s;
-      *q = 0;
-      exec(fallback, argv);
-    }
-    fprintf(2, "agent: exec %s failed\n", argv[0]);
-    exit(127);
+    exec_prog(argv);
   }
   st = -1;
   if (wait(&st) < 0)
@@ -281,15 +347,76 @@ do_exec(uint32 id, uchar *p, int len)
   return;
 
 fail:
-  resp = malloc(16);
-  if (resp) {
-    put32(resp, -1);
-    put32(resp + 4, 0);
-    put32(resp + 8, 0);
-    put32(resp + 12, 0);
-    send_frame(T_EXEC | R_MASK, id, resp, 16);
-    free(resp);
+  send_exec_result(id, -1, 0, 0, 0);
+}
+
+// Streaming exec: stdout and stderr are merged into a pipe, and every read
+// is sent as a T_EXEC_OUT frame as soon as it arrives, so the host sees
+// output while the command is still running.  At most STREAMMAX bytes are
+// sent; further bytes are drained (so the child never blocks on a full
+// pipe) and reported as dropped in the final response.
+static void
+do_exec_stream(uint32 id, uchar *p, int len)
+{
+  char *argv[ARGMAX + 1];
+  uchar buf[512];
+  int fds[2], pid, st, n, sent = 0, dropped = 0, alive = 1;
+  uint64 t0, ticks;
+
+  if (parse_argv(p, len, argv) < 0) {
+    send_exec_result(id, -1, 0, 0, 0);
+    return;
   }
+  if (pipe(fds) < 0) {
+    send_exec_result(id, -1, 0, 0, 0);
+    return;
+  }
+  t0 = uptime();
+  pid = fork();
+  if (pid < 0) {
+    close(fds[0]);
+    close(fds[1]);
+    send_exec_result(id, -1, 0, 0, 0);
+    return;
+  }
+  if (pid == 0) {
+    close(fd);
+    close(fds[0]);
+    close(1);
+    close(2);
+    // 1 and 2 are free, so two dups make stdout and stderr both the pipe.
+    if (dup(fds[1]) < 0 || dup(fds[1]) < 0)
+      exit(126);
+    close(fds[1]);
+    exec_prog(argv);
+  }
+  close(fds[1]);
+
+  for (;;) {
+    int room, take;
+
+    n = read(fds[0], buf, sizeof(buf));
+    if (n <= 0)
+      break;
+    room = STREAMMAX - sent;
+    take = n < room ? n : (room > 0 ? room : 0);
+    if (take > 0 && alive) {
+      if (send_chunk(id, buf, take) < 0)
+        alive = 0; // host gone: keep draining, do not leave child blocked
+      else
+        sent += take;
+    }
+    if (take < n)
+      dropped += n - take;
+  }
+  close(fds[0]);
+
+  st = -1;
+  if (wait(&st) < 0)
+    st = -1;
+  ticks = uptime() - t0;
+  if (alive)
+    send_exec_result(id, st, (uint32)ticks, (uint32)sent, (uint32)dropped);
 }
 
 static void
@@ -474,6 +601,9 @@ dispatch(int type, uint32 id, uchar *p, int len)
     break;
   case T_EXEC:
     do_exec(id, p, len);
+    break;
+  case T_EXEC_STREAM:
+    do_exec_stream(id, p, len);
     break;
   case T_PUT:
     do_put(id, p, len);

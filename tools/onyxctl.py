@@ -8,6 +8,7 @@ up, because a silent hang is the least useful outcome for a dev channel.
 
     onyxctl ping
     onyxctl exec testrun cowtest
+    onyxctl exec --stream sh /tmp/script.sh
     onyxctl put ./_echo /tmp/echo 0755
     onyxctl get /tmp/out.txt ./out.txt
     onyxctl stat /etc/passwd
@@ -38,9 +39,11 @@ MAX_BODY = 64 * 1024
 MORE = 0x1
 
 T_PING, T_EXEC, T_PUT, T_GET, T_STAT, T_KLOG = 1, 2, 3, 4, 5, 6
+T_EXEC_STREAM, T_EXEC_OUT = 7, 8
 R_MASK = 0x80
 NAMES = {T_PING: "ping", T_EXEC: "exec", T_PUT: "put", T_GET: "get",
-         T_STAT: "stat", T_KLOG: "klog"}
+         T_STAT: "stat", T_KLOG: "klog", T_EXEC_STREAM: "exec-stream",
+         T_EXEC_OUT: "exec-out"}
 
 DEFAULT_SOCKET = os.environ.get("DEVSOCKET", str(Path.home() / ".onyx-dev" / "dev.sock"))
 DEFAULT_TIMEOUT = float(os.environ.get("ONYXCTL_TIMEOUT", "5"))
@@ -204,6 +207,76 @@ class Client:
         err = body[16 + outlen:]
         return status, ticks, out, err
 
+    def exec_stream(self, argv, on_chunk=None, timeout=None):
+        """Run a command with stdout and stderr merged into a live stream.
+
+        The guest sends exec-out frames while the command runs, then a final
+        exec response carrying (status, ticks, streamed, dropped).  Returns
+        that tuple; `on_chunk` receives each bytes chunk as it arrives.
+        Non-streaming exec() keeps stdout and stderr separate and is
+        unaffected.  A stream request is never retried (the command may have
+        run), and failures report the request id and streamed byte count.
+        """
+        if self.sock is None:
+            self.connect(wait=self.timeout)
+        old = self.sock.gettimeout()
+        if timeout:
+            self.sock.settimeout(timeout)
+        rid = self.next_id
+        self.next_id += 1
+        payload = struct.pack("<H", len(argv))
+        for arg in argv:
+            raw = arg.encode()
+            payload += struct.pack("<H", len(raw)) + raw
+        received = 0
+        try:
+            if len(payload) > MAX_BODY:
+                raise Error(f"request body exceeds {MAX_BODY} bytes")
+            self._send_frames(T_EXEC_STREAM, rid, payload)
+            while True:
+                hdr = self._recv_exact(HDRSZ)
+                magic, typ, flags, length, got = HDR.unpack(hdr)
+                if magic != MAGIC:
+                    raise Error(f"bad frame magic 0x{magic:08x}")
+                if got != rid:
+                    raise Error(f"response id {got} does not match request "
+                                f"{rid}")
+                if flags & ~MORE:
+                    raise Error(f"unknown frame flags 0x{flags:02x}")
+                if length > MAX_PAYLOAD:
+                    raise Error(f"frame of {length} bytes for request {rid}")
+                if typ == (T_EXEC_OUT | R_MASK):
+                    chunk = self._recv_exact(length)
+                    received += len(chunk)
+                    if received > MAX_BODY:
+                        raise Error(f"response for request {rid} exceeds "
+                                    f"{MAX_BODY}")
+                    if on_chunk is not None:
+                        on_chunk(chunk)
+                elif typ == (T_EXEC | R_MASK):
+                    if flags & MORE:
+                        raise Error("final exec response marked as fragmented")
+                    body = self._recv_exact(length)
+                    if len(body) != 16:
+                        raise Error(f"short exec response ({len(body)} bytes)")
+                    status, ticks, streamed, dropped = struct.unpack(
+                        "<iIII", body)
+                    if streamed != received:
+                        raise Error(f"exec stream says {streamed} bytes, got "
+                                    f"{received}")
+                    return status, ticks, streamed, dropped
+                else:
+                    raise Error(f"unexpected response type {typ} for request "
+                                f"{rid}")
+        except Error as exc:
+            if self.sock:
+                self.close()
+            raise Error(f"exec-stream request {rid} failed after "
+                        f"{received} stream bytes: {exc}") from None
+        finally:
+            if self.sock is not None:
+                self.sock.settimeout(old)
+
     def put(self, path, data, mode=0o644):
         raw = path.encode()
         if not 0 < len(raw) < 128:
@@ -283,6 +356,16 @@ def cmd_exec(client, args):
         print(f"exec: {len(argv)} arguments, the agent accepts at most 32",
               file=sys.stderr)
         return 2
+    if args.stream:
+        def emit(chunk):
+            sys.stdout.buffer.write(chunk)
+            sys.stdout.buffer.flush()
+        status, ticks, streamed, dropped = client.exec_stream(
+            argv, on_chunk=emit, timeout=args.exec_timeout)
+        print(f"[exec status={status} guest_ticks={ticks} "
+              f"({ticks * 100}ms) streamed={streamed} dropped={dropped}]",
+              file=sys.stderr)
+        return status if status >= 0 else 1
     status, ticks, out, err = client.exec(argv, timeout=args.exec_timeout)
     sys.stdout.buffer.write(out)
     sys.stdout.buffer.flush()
@@ -421,6 +504,8 @@ def main(argv=None):
 
     p = sub.add_parser("exec", help="run a program, return its output")
     p.add_argument("--timeout", type=float, dest="exec_timeout", default=30.0)
+    p.add_argument("--stream", action="store_true",
+                   help="stream merged stdout+stderr as the command runs")
     p.add_argument("argv", nargs=argparse.REMAINDER)
 
     p = sub.add_parser("put", help="upload a host file ('-' reads stdin)")

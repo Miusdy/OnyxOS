@@ -4,7 +4,7 @@ OnyxOS 是基于 xv6-riscv 的 64 位 RISC-V 操作系统。阶段按能力验�
 
 ## 开发进度
 
-以主线 `975e3a2` 为基准，阶段一至四已完成。批次 14–19 已交付宿主工具、trace、check、DevLink、采样剖析与故障注入。批次 20 已交付 sleep、命令查找、rename/mv、Shell 条件执行与退出状态、shebang 和启动脚本。阶段五已完成整体验收，见[阶段五整体验收](#stage5-validation)。批次 21 已交付命令退出状态与输出错误（基础功能 A），批次 22 已交付用户态 `pwd`（基础功能 B），批次 23 已交付 `O_EXCL` 与最小 `cp`（基础功能 C），批次 24 已交付 `umask`（基础功能 D），批次 25 已交付目录重命名、`rename` 崩溃恢复用例与 Shell 的引号、变量和通配符，批次 26 已交付 `check` 页表物理页引用审计（16.2）、DevLink 流式 `exec`（17.3）、`prof` 细粒度采样（18）以及 `writei`/`dirlink`/`log_commit` 故障注入（19 第二批），后续批次见[未完成部分实施计划](next-plan.md)。
+以主线 `975e3a2` 为基准，阶段一至四已完成。批次 14–19 已交付宿主工具、trace、check、DevLink、采样剖析与故障注入。批次 20 已交付 sleep、命令查找、rename/mv、Shell 条件执行与退出状态、shebang 和启动脚本。阶段五已完成整体验收，见[阶段五整体验收](#stage5-validation)。批次 21 已交付命令退出状态与输出错误（基础功能 A），批次 22 已交付用户态 `pwd`（基础功能 B），批次 23 已交付 `O_EXCL` 与最小 `cp`（基础功能 C），批次 24 已交付 `umask`（基础功能 D），批次 25 已交付目录重命名、`rename` 崩溃恢复用例与 Shell 的引号、变量和通配符，批次 26 已交付 `check` 页表物理页引用审计（16.2）、DevLink 流式 `exec`（17.3）、`prof` 细粒度采样（18）以及 `writei`/`dirlink`/`log_commit` 故障注入（19 第二批），批次 27（可选）已交付娱乐功能 `toy`（fortune、postcard、maze、aquarium、life 与 selftest）及可选镜像 `fs-toys.img`，后续方向级工作见[未完成部分实施计划](next-plan.md)。
 
 构建入口和功能概览见[项目首页](../README.md)，开发环境、格式与提交要求见[贡献约定](../AGENTS.md)。下文验收结果对应各自记录的版本，计划章节中的命令和接口可能尚未实现。
 
@@ -1590,6 +1590,67 @@ PR 的 Linux 单核与三核作业两次在 `mmaptest` 处失败：写最大文�
 - 流式 `exec` 合并 stdout/stderr，上限 32 KiB，超出部分只计数不发送，失败不重试。
 - `writei` 注入对 `sys_unlink`（`unlink: writei`）与 `rename1` 的替换/跨目录分支（`rename: writei target/source/dotdot`）会触发内核 panic；`log_commit` 注入的重试前崩溃语义只做了设计说明与常规回归，没有单独加崩溃用例实测。
 
+##### 批次 27（可选）— 娱乐功能 `toy`
+
+**问题**
+
+- 系统缺少轻量、可重复、纯用户态的娱乐内容；[娱乐功能开发设计](#entertainment-functions-design) 的 T1–T4 尚未实施，也没有独立娱乐镜像与回归入口。
+
+**交付**
+
+| 子项 | 文件 | 内容 |
+| --- | --- | --- |
+| T1 入口与公共工具 | `user/toy.c`、`user/toy_util.c/.h`、`user/toy_fortune.c`、`user/toy_postcard.c` | 统一入口 `toy`、索引与 `selftest`；有界输出缓冲与 `writeall`、严格无符号解析、xorshift32、分块行读取与 4096 字节上限读取；24 条签语与 `--seed`；明信片折行、控制字符清洗、8 行 × 38 列与截断标记、右对齐黑曜石邮戳 |
+| T1 可选镜像 | `Makefile`、`user/help.c` | 新增 `TOYS`/`fs-toys.img`/`qemu-toys`/`test-toys`，`clean` 清理娱乐镜像；`help` 仅在 `/toy` 存在时列出 `toy`；默认 `UPROGS` 与 `fs.img` 不含 `toy` |
+| T2 迷宫 | `user/toy_maze.c` | 21×11 页表洞穴；迭代回溯 + 种子洗牌方向生成连通树与死路；最远出口、死路优先的三张纸条与三个碎片；`w/a/s/d/h/q`、有界行读取、单动作校验、BFS 提示（校验实际刻通边）、结果卡与“空手通关”结语；自检覆盖连通性、道具合法、提示解题、撞墙、回放一致 |
+| T3 水族箱 | `user/toy_aquarium.c` | 60×18 字符缸；当前 UID 最多 8 条按 PID 排序的鱼（RUNNING/RUNNABLE 游动、SLEEPING 吐泡、STOPPED `[z]`、ZOMBIE `x_x`）；空闲内存水位、磁盘增量有界气泡（最多 3）、`### obsidian ### idle is fine`；名字清洗截断；`pause(10)` 1 Hz；默认编号快照与 `--ansi` 清屏；合成快照自检含计数回退与采样失败 |
+| T4 生命游戏 | `user/toy_life.c` | 40×12 双缓冲 B3/S23、边界外为空；`glider`/`blinker`/`block` 固定图案、`--steps 0..100`、`generation / alive` 页脚；`--ansi` 用 `pause(5)` 以 2 Hz 重绘；自检覆盖静物、周期 2、滑翔机 4 代平移 (+1,+1)、边缘消亡与空盘面 |
+| 测试 | `tests/test-toys.py`、`Makefile`、`.github/workflows/test.yml` | 每次重建 `fs-toys.img` 并写入输入夹具；root 与 alice 两个会话；固定种子快照、明信片空/换行/控制字符/折行/截断/容量、迷宫交互撞墙 + 提示 + 自动解题 + 非法与超长输入、生命游戏图案、水族箱帧/ANSI/参数、Ctrl-C 与 Ctrl-Z/fg、UID 过滤、`check --stats`；`make test-toys` 与 CI 接入 |
+| 文档 | `README.md`、`USER_GUIDE.md`、`docs/README.md`、`docs/next-plan.md` | 可选镜像构建与运行、命令、设计状态、批次记录与镜像预算 |
+
+**设计取舍**
+
+1. **默认镜像与娱乐镜像彻底分开。** `toy` 不进入 `UPROGS`，默认 `make qemu`、`fs.img` 与 `make test` 都不变；`make fs-toys.img` 用同一 `mkfs` 追加 `_toy`，`make qemu-toys` 复用同一内核与 QEMU 参数只替换磁盘。`help` 通过 `open("/toy")` 判断是否显示该条目，默认镜像的索引与计数保持原样。
+2. **镜像与静态预算按实测收敛。** `mkfs` 会把整个 ELF（含调试段）写入镜像，因此 `toy` 目标文件以 `-g0` 编译，`_toy` 从约 193 KiB 降到 64,280 字节（63 块），`fs-toys.img` 比 `fs.img` 多 64 块（64 KiB，低于 96 KiB 目标）。各模块共享一个 2 KiB 输出缓冲，水族箱不再复制整张 `psinfo` 表，静态 `.bss` 为 20,152 字节（约 19.7 KiB，低于 32 KiB 目标）；最大单帧（水族箱）实测约 1.2 KiB。
+3. **单页用户栈约束。** 迷宫生成/BFS 的临时数组、输出缓冲、`psinfo` 快照全部放静态区；早期版本在 `selftest` 中因 `mz_generate()` 的局部数组叠加超过一页栈而触发 `usertrap(): invalid access`，改为静态区后通过。
+4. **迷宫要真正有死路。** 固定方向顺序的迭代回溯会退化成蛇形单通路；改为每帧用种子洗牌四个方向，既保证 50 个格子全部连通，又产生分叉与死路。提示只比较“到出口距离少 2”还不够——隔墙相邻的格子可能在另一分支上更近，因此提示同时要求中间墙已刻通；`selftest` 的自动沿提示通关用例捕获了这个错误。
+5. **输入与输出都有界。** 所有输出先写入 2 KiB 缓冲再 `writeall`，溢出或写失败返回非 0；`postcard` 把制表符换成空格、ESC/控制/非 ASCII 换成 `?`，最多 8 行 × 38 列，读满 4096 字节即停止并把达到上限视为截断；迷宫使用分块行读取器，超长行整行丢弃并只报一次错误。
+6. **动画让出 CPU，终端状态最小化。** 水族箱用 `pause(10)`（1 Hz）、生命游戏 ANSI 模式用 `pause(5)`（2 Hz）；停止/继续时 `pause()` 返回 -1，下一帧重新采样而不补播。`--ansi` 只发送清屏与光标归位，默认模式不输出 ESC。
+7. **测试入口独立。** `test-toys.py` 自己重建 `fs-toys.img` 并用 `onyxfs.py put` 写入夹具，不复用会重建 `fs.img` 的既有用例路径；`make test-toys` 不并入 `make test`，由 CI 单独执行。
+
+**验收结果**
+
+环境：macOS 27.3（arm64）、QEMU 11.1.4、riscv64-elf-gcc 16.2.0、Python 3.13.12、clang-format 21.1.8。
+
+| 命令 | 结果 |
+| --- | --- |
+| `make fmt && git diff --exit-code` | 无差异 |
+| `make test`（默认镜像） | 退出码 0 |
+| `test-harness.py` / `test-auth.py` / `test-syscalls.py` / `test-tools.py --qemu` | 21 / 1 / 5 / 38 项通过 |
+| `test-stage3.py`（单核 / 三核） | 2/2 |
+| `test-shell.py`（单核 / 三核） | 14/14 |
+| `test-xv6.py dedicated`（单核 / 三核） | 18/18 |
+| `test-devlink.py`（单核 / 三核） | 12/12 |
+| `test-xv6.py usertests`（单核 / 三核） | `ALL TESTS PASSED`，135.8 s / 136.5 s |
+| `test-xv6.py crash`（单核 / 三核） | PASS，9.3 s / 9.1 s |
+| `make test-toys CPUS=1` / `CPUS=3` | PASS，约 9.4 s / 8.8 s（每次重建 `fs-toys.img` 与夹具） |
+| 默认镜像 `fs.img` | `mkfs` 分配 2875 块（批次 26 为 2874 块，`help` 增加 1 块）；启动后 `df` 为 2878/3600 块（余 722）、inode 73/200；`/help` 58 条且不列出 `toy`，`/help toy` 报 no such command |
+| 娱乐镜像 `fs-toys.img` | `mkfs` 分配 2939 块，比 `fs.img` 多 64 块（64 KiB）；启动后 `df` 为 2942/3600 块（余 658）、inode 74/200；`_toy` 文件 64,280 字节（63 块），静态 `.bss` 20,152 字节，水族箱单帧约 1180 字节 |
+
+`test-toys.py` 覆盖：`/toy` 索引与 `selftest`（6 组纯逻辑自检）；fortune 固定 seed 42 快照、0 与 4294967295 边界、非法种子/选项退出 2；postcard 空输入、管道输入、控制字符清洗、45 列折行、9 行截断、恰好 8×38 与多 1 字节、无末尾换行、4095/4096/4097 字节输入不挂起；maze 固定种子地图一致、ANSI 清屏、撞墙不移动、提示与 BFS 解一致、自动解题结果卡（moves/bumps/assisted）、非法动作/双动作/超长行报错后继续、`q` 与 EOF 正常退出；life 静物、周期 2、滑翔机 4 代平移、非法图案与步数、ANSI 帧数；aquarium 默认帧与 ANSI、参数校验、Ctrl-C、Ctrl-Z/fg 恢复；alice 身份下运行、UID 过滤（names 只含 sh/toy）、结束后 `ps` 无残留 toy、`check --stats` 违规 0 且 fd/vma 回到基线。
+
+未执行：Linux CI 的单核/三核矩阵与 macOS CI 构建；推送后以 GitHub Actions 结果为准。
+
+**限制**
+
+- 默认 `fs.img` 不包含 `toy`；只有 `make fs-toys.img` / `make qemu-toys` 才有。`_toy` 不带调试信息，`symbolize.py` 对 `toy` 只能依赖 `.sym` 中的符号地址。
+- 全部玩法为 ASCII；随机数只用 xorshift32，仅供娱乐，不提供密码学随机性。
+- `postcard` 的可见内容上限是 8 行 × 38 列（304 列）；读满 4096 字节即停止，恰好 4096 字节也显示 `... truncated ...`。
+- `aquarium` 的 `psinfo` 与 `sysinfo` 不是原子快照；只显示当前 UID 最多 8 条鱼，名字截断到 8 个可见字符，磁盘增量气泡每帧最多 3 个；帧率不保证实时。
+- `maze` 只在内存中保存进度，Ctrl-C 或退出即丢失；提示只给下一步方向与剩余步数；不做时间排名。
+- `life` 只有三种固定图案与 40×12 网格，最多 100 步；`--ansi` 2 Hz 重绘不是实时保证。
+- 设计 §11 的持久成就与实时街机仍然延后；没有新增系统调用或后台常驻进程。
+
 <a id="functional-fixes-2026-10-05"></a>
 
 ### 功能检查修复日志（2026-10-05）
@@ -2936,7 +2997,7 @@ python3 tests/test-xv6.py crash
 
 ### 娱乐功能开发设计：终端里的黑曜石游乐场
 
-> 状态：候选设计，尚未实施。日期：2026-11-02。
+> 状态：已由批次 27 实施（T1–T4：fortune、postcard、maze、aquarium、life 与 selftest，可选镜像 `fs-toys.img`）；§11 的持久成就与实时街机仍延后。日期：2026-11-02。
 > 依据：本地 HEAD `105d33e`、当前工作区[开发环境能力计划](#batch14-dev-experience-plan)与[基础功能完善设计](#basic-functions-design)。
 > 目标：用少量用户态代码，让 OnyxOS 有几分钟可玩的内容，也让进程、管道和可重复测试变得直观。本设计不占用既有批次编号，不代表新增命令已可使用。
 

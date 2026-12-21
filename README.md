@@ -4,7 +4,7 @@
 
 OnyxOS 以 **xv6-riscv**（`riscv` 分支，基线 `9e3161a`）的内核骨架为基础，在其上按批次扩展操作系统能力：进程与内存观测、调度、写时复制、信号与终端作业控制、用户身份与文件权限、虚拟内存映射。开发以「每批只增加一个可独立验证的能力」为单位推进，每批改动后执行完整回归。
 
-阶段一至四已完成，批次 14–26 已交付，阶段五已完成整体验收。[当前进度](#当前进度)列出主线已有能力与后续计划。
+阶段一至四已完成，批次 14–27 已交付，阶段五已完成整体验收。[当前进度](#当前进度)列出主线已有能力与后续计划。
 
 - 第一次使用？请阅读[普通用户使用指南](USER_GUIDE.md)，从环境准备、登录到文件操作与备份逐步上手。
 - 各能力的实现细节与验收结论见[开发手册](docs/README.md)。
@@ -73,7 +73,9 @@ macOS 可用 `brew install riscv64-elf-gcc qemu python@3.12`。
 
 ```sh
 make qemu          # 构建内核与 fs.img，并启动 QEMU
-make clean         # 清理构建产物，会一并删除 fs.img
+make fs-toys.img   # 可选娱乐镜像：在常规程序之外额外包含 toy
+make qemu-toys     # 用 fs-toys.img 启动（默认 fs.img 不包含 toy）
+make clean         # 清理构建产物，会一并删除 fs.img 与 fs-toys.img
 ```
 
 QEMU 默认参数为 `-m 128M -smp 3`，可用 `make qemu CPUS=1` 改变 hart 数。
@@ -130,6 +132,8 @@ QEMU 默认参数为 `-m 128M -smp 3`，可用 `make qemu CPUS=1` 改变 hart �
 | `failtest` | 故障注入自检：`kalloc`/`copyout`/`writei`/`dirlink`/`log_commit` 失败后系统恢复、无泄漏且 `check` 零违规 |
 | `renametest` | `rename` 自检：同目录/跨目录、覆盖目标、同 inode、拒绝目录 |
 | `excltest` | `O_EXCL` 自检：拒绝已存在的名称、不带 `O_CREATE` 时拒绝、描述符耗尽时失败留下的空文件 |
+
+可选娱乐镜像 `fs-toys.img` 额外提供 `toy`（`toy fortune|postcard|maze|aquarium|life|selftest`，ASCII 小游戏与逻辑自检）；默认 `fs.img` 不包含它，`help` 在默认镜像中也不会列出 `toy`。用法与边界见[批次 27 记录](docs/README.md#batches)。
 
 ---
 
@@ -307,8 +311,9 @@ if (p != MAP_FAILED) {
 | 批次 21–24 | 已完成 | 依次交付命令退出状态与输出错误、用户态 `pwd`、`O_EXCL` 与最小 `cp`、`umask`。 |
 | 批次 25 | 已完成 | 目录重命名与崩溃恢复用例、Shell 的引号、`$VAR`/`export` 与通配符。 |
 | 批次 26 | 已完成 | `check` 页表物理页引用审计、DevLink 流式 `exec`、`prof` 细粒度采样、`writei`/`dirlink`/`log_commit` 故障注入。 |
+| 批次 27（可选） | 已完成 | 可选娱乐镜像 `fs-toys.img` 与 `toy`：`fortune`、`postcard`、`maze`、`aquarium`、`life` 与 `selftest`；默认镜像与回归集合不变。 |
 
-批次 14–20 全部交付后，阶段五已完成整体验收，记录见[阶段五验收](docs/README.md#stage5-validation)。批次 21–26 的实现与验收条件见[批次实施记录](docs/README.md#batches)和[未完成部分实施计划](docs/next-plan.md)；剩余条目（批次 27 可选的 `toy` 与需单独立项的方向级工作）见该计划。
+批次 14–20 全部交付后，阶段五已完成整体验收，记录见[阶段五验收](docs/README.md#stage5-validation)。批次 21–27 的实现与验收条件见[批次实施记录](docs/README.md#batches)和[未完成部分实施计划](docs/next-plan.md)；剩余条目为需单独立项的方向级工作。
 
 ## 后续规划
 
@@ -331,10 +336,11 @@ if (p != MAP_FAILED) {
 需要 Python 3、QEMU ≥ 7.2、RISC-V GCC/binutils、GNU make 与 bc。
 
 ```sh
-make test  # 顺序运行公共测试、Linux CI 对应的单核和三核客户机套件
+make test       # 顺序运行公共测试、Linux CI 对应的单核和三核客户机套件
+make test-toys  # 可选娱乐镜像回归，默认 CPUS=3；可加 CPUS=1
 ```
 
-只需复测部分功能时，从仓库根目录运行 `make test-common`（宿主检查和单核镜像冒烟）、`make test-guest CPUS=3`（指定核数的客户机回归），或直接运行单项，例如 `python3 tests/test-shell.py --cpus 1`。完整运行 `make test` 已覆盖这些项目。
+只需复测部分功能时，从仓库根目录运行 `make test-common`（宿主检查和单核镜像冒烟）、`make test-guest CPUS=3`（指定核数的客户机回归），或直接运行单项，例如 `python3 tests/test-shell.py --cpus 1`。完整运行 `make test` 已覆盖这些项目；`make test-toys` 单独使用 `fs-toys.img`，不并入默认 `make test`。
 
 - `dedicated` 集合：`cowtest`、`kmemtest`、`waitxtest`、`cputest`、`priotest`、`idtest`、`permtest`、`privtest`、`mmaptest`、`mixstress`、`sigtest`、`fslimit`、`tracetest`、`check`、`proftest`、`renametest`、`failtest`。
 - `test-xv6.py --check` 在每个专用用例成功后，于同一 QEMU 会话末尾执行 `testrun check --stats`，默认关闭。
@@ -344,8 +350,9 @@ make test  # 顺序运行公共测试、Linux CI 对应的单核和三核客户�
 - 日志与 JSON 汇总写入 `test-results/`，最近一次串口输出保留在 `test-xv6.out`。
 - `test-tools.py --qemu` 会临时替换 `fs.img` 并在结束后恢复；它同样不能与其他 QEMU 测试并发。
 - `test-devlink.py` 自带 `make dev`，使用临时 socket 和独立进程组，结束时杀掉整组并检查没有遗留 QEMU；串口输出写入 `test-results/`。
+- `test-toys.py` 每次重建 `fs-toys.img` 并用 `tools/onyxfs.py put` 写入输入夹具，再以 root 与 alice 驱动 `make qemu-toys`；同样不能与其他 QEMU 测试并发。
 - 同一 checkout 的 QEMU 测试不能并发执行。
-- CI 在 Linux 上以单核/三核各跑一遍完整测试（上限 30 分钟），macOS 仅验证构建。
+- CI 在 Linux 上以单核/三核各跑一遍完整测试与 `make test-toys`（上限 60 分钟），macOS 验证默认与娱乐镜像的构建。
 
 设计与验收记录：[阶段一](docs/README.md#stage1-validation)、[阶段三](docs/README.md#stage3-validation)、[阶段四](docs/README.md#stage4-validation)、[目录与容量边界](docs/README.md#batch13-plan)、[批次实施记录](docs/README.md#batches)、[项目完整性审计](docs/README.md#integrity-audit)、[路线图](docs/README.md#minios-roadmap)。
 
@@ -388,6 +395,7 @@ make test  # 顺序运行公共测试、Linux CI 对应的单核和三核客户�
 - **退出状态约定只覆盖部分命令**：`mkdir`、`rm`、`ls`、`echo`、`cat`、`true`、`false`、`pwd`、`cp` 遵循 0/1/2 约定，其余命令（如 `chmod`、`mv`、`wc`、`grep`）仍沿用各自的旧状态。`ls` 的输出失败不参与退出状态。
 - **`umask` 的边界**：只作用于新建 inode 的模式初始化（新文件 `0644 & ~mask`、新目录 `0755 & ~mask`），打开已有文件、`chmod` 与 `mkfs` 预置文件不受影响；设备节点保持原有模式；root 也受自己掩码约束；默认登录策略仍是 0。掩码为 `0777` 时，inode 会被创建，随后 `open` 因权限检查失败，留下一个没有任何权限位的文件。Shell 内建 `umask` 必须单独占一行。
 - **`O_EXCL` 与 `cp` 的边界**：`O_EXCL` 只在与 `O_CREATE` 组合时有效，单独使用返回 `-1`；判定在父目录锁内完成，已存在的普通文件、目录、设备或硬链接（包括 14 字节截断形成的别名）都被拒绝，且不会被打开、截断或追加。排他创建不保证整个 `open` 失败无副作用：inode 建好之后若因 fd 或 file 表耗尽而失败，会留下一个空文件。`cp` 只复制普通文件，不覆盖、不递归、不推断目录目标、不保留权限与时间戳；失败时目标可能保留部分内容，它不会替调用者删除这个名称。
+- **`toy` 只在可选娱乐镜像中**：默认 `fs.img` 与 `make qemu` 不包含 `toy`，`help` 仅在 `/toy` 存在时列出它。`toy` 以 `-g0` 编译以控制镜像增量：`fs-toys.img` 的 `mkfs` 分配比 `fs.img` 多 64 块（64 KiB，含 `_toy` 的 63 块与目录/inode 开销），静态缓冲约 20 KiB，单帧最大约 1.2 KiB（水族箱）。五个玩法均为 ASCII 输出，随机数只用 xorshift32（仅娱乐，不是密码学随机）。`postcard` 最多 8 行 × 38 列（共 304 列），读满 4096 字节即停止，达到上限按截断处理（恰好 4096 字节也显示 `... truncated ...`）。`aquarium` 的 `psinfo`+`sysinfo` 不是原子快照，默认只显示当前 UID 最多 8 条鱼，磁盘增量气泡每帧最多 3 个。`maze` 只在内存中保存进度，同一 seed 与动作序列结果一致，没有存档；`life` 固定 40×12 网格与三种图案，最多 100 步；动画用 `pause()` 让出 CPU，不承诺实时帧率。
 - **`pwd` 没有 `getcwd` 可用**：它用 `.` 与各级父目录的 `(dev, ino)` 逐层还原路径，不改变工作目录。工作目录已被删除、父目录不可读或不可进入、目录项读取出错、路径超过 `MAXPATH`（128 字节）或层级深到无法用相对路径回到根（约 42 层）时，它打印诊断并返回 1，不会输出猜测或截断的路径。目录可搜索但不可读时 `chdir` 能成功而 `pwd` 会失败。
 
 ---

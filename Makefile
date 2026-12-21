@@ -239,18 +239,37 @@ UPROGS=\
 	$U/_renametest\
 	$U/_failtest\
 
+# toy objects skip debug info: mkfs copies whole user binaries into the
+# image, and the entertainment image budget counts every byte of _toy.
+$U/toy.o $U/toy_util.o $U/toy_fortune.o $U/toy_postcard.o $U/toy_maze.o \
+	$U/toy_aquarium.o $U/toy_life.o: $U/%.o: $U/%.c
+	$(CC) $(CFLAGS) -g0 -c -o $@ $<
+
+$U/_toy: $U/toy.o $U/toy_util.o $U/toy_fortune.o $U/toy_postcard.o \
+	$U/toy_maze.o $U/toy_aquarium.o $U/toy_life.o $(ULIB) $U/user.ld
+	$(LD) $(LDFLAGS) -T $U/user.ld -o $@ $(filter %.o,$^)
+	$(OBJDUMP) -S $@ > $U/toy.asm
+	$(OBJDUMP) -t $@ | sed '1,/SYMBOL TABLE/d; s/ .* / /; /^$$/d' > $U/toy.sym
+
 fs.img: mkfs/mkfs README $(UPROGS)
 	mkfs/mkfs fs.img README $(UPROGS)
+
+# Optional entertainment image (batch 27): the default image above does not
+# contain toy; this one adds user/_toy without changing any default target.
+TOYS = $U/_toy
+
+fs-toys.img: mkfs/mkfs README $(UPROGS) $(TOYS)
+	mkfs/mkfs fs-toys.img README $(UPROGS) $(TOYS)
 
 -include kernel/*.d user/*.d common/*.d
 
 clean: 
 	rm -f *.tex *.dvi *.idx *.aux *.log *.ind *.ilg \
 	*/*.o */*.d */*.asm */*.sym \
-	$K/kernel fs.img \
+	$K/kernel fs.img fs-toys.img \
 	mkfs/mkfs .gdbinit \
         $U/usys.S \
-	$(UPROGS)
+	$(UPROGS) $(TOYS)
 
 # try to generate a unique GDB port
 GDBPORT = $(shell expr `id -u` % 5000 + 25000)
@@ -262,13 +281,20 @@ ifndef CPUS
 CPUS := 3
 endif
 
+FSIMG ?= fs.img
 QEMUOPTS = -machine virt -bios none -kernel $K/kernel -m 128M -smp $(CPUS) -nographic
 QEMUOPTS += -global virtio-mmio.force-legacy=false
-QEMUOPTS += -drive file=fs.img,if=none,format=raw,id=x0
+QEMUOPTS += -drive file=$(FSIMG),if=none,format=raw,id=x0
 QEMUOPTS += -device virtio-blk-device,drive=x0,bus=virtio-mmio-bus.0
 QEMUOPTS += $(QEMUEXTRA)
 
 qemu: check-qemu-version $K/kernel fs.img
+	$(QEMU) $(QEMUOPTS)
+
+# Entertainment image: same kernel and QEMU options, but fs-toys.img holds
+# toy in addition to the regular programs.
+qemu-toys: FSIMG = fs-toys.img
+qemu-toys: check-qemu-version $K/kernel fs-toys.img
 	$(QEMU) $(QEMUOPTS)
 
 # DevLink.  `make dev' is `make qemu' plus a virtio-serial port in slot 1,
@@ -321,11 +347,14 @@ fmt:
 
 # Run the same suites as CI, serially because the guests share fs.img.
 PYTHON ?= python3
-.PHONY: test test-common test-guest
+.PHONY: test test-common test-guest test-toys
 test:
 	$(MAKE) test-common
 	$(MAKE) test-guest CPUS=1
 	$(MAKE) test-guest CPUS=3
+
+test-toys: check-qemu-version $K/kernel fs-toys.img
+	CPUS=$(CPUS) $(PYTHON) tests/test-toys.py
 
 test-common: $K/kernel fs.img
 	$(PYTHON) tests/test-harness.py

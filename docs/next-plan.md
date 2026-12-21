@@ -1,6 +1,6 @@
 # 未完成部分实施计划（批次 21 起）
 
-> 状态：**计划**。批次 21–26 已实施（见手册的批次实施记录），其余条目（批次 27 可选的 `toy` 与方向级工作）尚未实施；本文只定义范围、接口、验收与批次边界。
+> 状态：**计划**。批次 21–27 已实施（见手册的批次实施记录），其余方向级工作尚未实施；本文只定义范围、接口、验收与批次边界。
 > 日期：2026-12-11。基线：`6d4edfa`（批次 20.3 后的 `main`）。
 > 依据：[开发手册](README.md) 中的能力路线图、[基础功能完善设计](README.md#basic-functions-design)、[娱乐功能开发设计](README.md#entertainment-functions-design)、[批次 14–20 开发计划](README.md#batch14-dev-experience-plan) 与各批实施记录，以及项目首页的“已知限制”。
 > 环境、验证与提交要求以 [AGENTS.md](../AGENTS.md) 为准，本文只写与批次相关的约束。
@@ -30,7 +30,7 @@
 | 24 | `umask`（已实施） | `umask()` 与 Shell 内建 | `umask`（56） | 无 | 0/022/077/0777 与非法值；fork/exec 继承与隔离 | 中 |
 | 25 | Shell 与文件系统遗留（已实施） | 目录重命名、`rename` 崩溃用例、Shell 剩余能力 | 无 | 21、23 | 目录改名与崩溃恢复可验证；`$VAR` 与引号按子批交付 | 中–高 |
 | 26 | 诊断与开发设施遗留（已实施） | 16.2 页表审计、17.3 流式输出、18 细粒度采样、19 第二批故障点 | 无 | 无 | 每项单独可验收，默认路径不变 | 中 |
-| 27（可选） | 娱乐功能 `toy` | fortune、postcard、maze、aquarium、life | 无 | 21 | 每个子命令可单独交付并可测 | 低–中 |
+| 27（可选，已实施） | 娱乐功能 `toy` | fortune、postcard、maze、aquarium、life、selftest 与 `fs-toys.img` | 无 | 21 | 每个子命令可单独交付并可测 | 低–中 |
 | 方向级 | 文件系统 / 网络 / 用户线程 / 内存压力 / 虚拟内存扩展 | 需单独立项 | 待定 | 见 §11 | 立项后再排批次 | 高 |
 
 排序理由：21 是脚本与条件命令的底座，先做；22、23、24 相互独立，可以并行分支；25 依赖 21 的退出码与 23 的排他创建；26 与主线功能解耦，可在任意时间插入；27 纯属可选，不阻塞其他批次；方向级工作必须先立项再排期。
@@ -43,7 +43,7 @@
 4. **提交说明**：包含问题、行为变化、测试结果、仍有限制；未执行项如实写明。
 5. **文档同步**：`README.md`、`docs/README.md`（批次实施记录与进度）、`USER_GUIDE.md`；新增用户程序同步 `Makefile` 的 `UPROGS` 与 `user/help.c`。
 6. **新增系统调用**：在 `kernel/syscall.h`、`kernel/syscall.c`、`kernel/defs.h`、`user/user.h`、`user/usys.pl` 五处同步登记，并加编译期断言或宿主测试防止漏项。
-7. **镜像预算**：`FSSIZE = 3600`、`NINODES = 200`，批次 26 后 `mkfs` 分配 2874 块、启动后 `df` 为 2877/3600 块（余 723 块）、inode 73/200。Linux CI 的构建比 macOS 多约 95 块，而 `mmaptest` 需要约 270 个空闲数据块（实测 272 块空闲仍通过），余量仍足够；新增程序或把工具函数放进 `ulib` 前仍要复核 `df`。`FSSIZE` 已于批次 24 之后单独从 3200 调到 3600（评估见手册的容量调整记录），不要夹在某个批次里顺手再改。
+7. **镜像预算**：`FSSIZE = 3600`、`NINODES = 200`，批次 27 后默认 `fs.img` 的 `mkfs` 分配 2875 块、启动后 `df` 为 2878/3600 块（余 722 块）、inode 73/200；可选 `fs-toys.img` 分配 2939 块、启动后 `df` 为 2942/3600 块（余 658 块）、inode 74/200，比默认镜像多 64 块（64 KiB）。Linux CI 的构建比 macOS 多约 95 块，而 `mmaptest` 需要约 270 个空闲数据块（实测 272 块空闲仍通过），余量仍足够；新增程序或把工具函数放进 `ulib` 前仍要复核 `df`。`FSSIZE` 已于批次 24 之后单独从 3200 调到 3600（评估见手册的容量调整记录），不要夹在某个批次里顺手再改。
 8. **不提交**：`fs.img`、`kernel/kernel`、`test-results/`、`test-xv6.out`、`.venv/`、编辑器配置与个人绝对路径。
 9. **跑 `make test` 前先删掉 `fs.img`**：测试会改写镜像（有的用例会把 inode 或数据块填满），而 `make` 只看时间戳，不会因为镜像被改写而重建；`test-tools.py` 的冒烟用例直接使用现有镜像，于是会读到上一轮留下的脏镜像而误报失败。
 
@@ -153,6 +153,16 @@
 - 动画用 `pause` 让出 CPU，不忙等；目标帧率不等于实时保证。
 - 输入清洗：制表符替换为空格，ESC、其他控制字节与非 ASCII 字节替换成 `?`，不能注入清屏、终端标题或伪造光标移动。
 - 不调用 `ttyecho`，不为游戏放开权限；不承诺原始键盘模式。
+
+**实施状态（批次 27，已实施）**
+
+| 步骤 | 交付 | 验收与边界 |
+| --- | --- | --- |
+| T1 入口、工具、fortune、postcard 与可选镜像 | `user/toy.c`、`toy_util.c/.h`、`toy_fortune.c`、`toy_postcard.c`；`Makefile` 的 `fs-toys.img` / `qemu-toys` / `test-toys`；`help.c` 按 `/toy` 是否存在决定是否列出 | 默认 `fs.img`、`make qemu` 与 `make test` 不包含 `toy`；固定种子签语、严格解析、明信片空/控制字符/折行/8×38 截断/4096 上限与右对齐邮戳；`fs-toys.img` 比 `fs.img` 多 64 块（64 KiB ≤ 96 KiB），静态缓冲约 20 KiB（≤ 32 KiB），最大帧约 1.2 KiB |
+| T2 maze | `user/toy_maze.c` | 迭代回溯 + 种子洗牌生成连通迷宫；出口最远、纸条优先死路、碎片与起点/出口互斥；`h` 提示校验实际刻通边；结果卡含移动/撞墙/碎片/纸条/assisted 与“空手通关”结语；自检自动沿提示解题并验证回放一致 |
+| T3 aquarium | `user/toy_aquarium.c` | 60×18 缸；当前 UID 最多 8 条鱼按 PID 排序，各状态精灵、水位、磁盘增量有界气泡、`idle is fine`、名字清洗；`pause(10)` 1 Hz；默认无 ESC、`--ansi` 仅清屏归位；合成快照自检覆盖计数回退与采样失败 |
+| T4 life | `user/toy_life.c` | 40×12 双缓冲 B3/S23；block/blinker/glider 自检（静物、周期 2、4 代平移 (+1,+1)、边缘消亡）；`--steps 0..100`；`--ansi` 用 `pause(5)` 以 2 Hz 重绘 |
+| 测试与 CI | `tests/test-toys.py`、`Makefile`、`.github/workflows/test.yml` | 独立重建 `fs-toys.img` 与输入夹具；root/alice 会话；覆盖固定快照、明信片边界、迷宫交互解题与非法/超长输入、生命游戏、水族箱、Ctrl-C、Ctrl-Z/fg、UID 过滤与 `check --stats`；`make test-toys` 单核/三核，CI Linux 矩阵与 macOS 构建均接入 |
 
 ## 11. 方向级工作（需先立项）
 

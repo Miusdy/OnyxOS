@@ -9,6 +9,7 @@
 // not implement them), so nothing here depends on column alignment.
 
 #include "kernel/types.h"
+#include "kernel/fcntl.h"
 #include "user/user.h"
 
 struct entry {
@@ -38,6 +39,11 @@ static struct entry cmds[] = {
    "Accepts 0 to 86400 whole seconds (10 ticks per second).  Zero returns "
    "immediately.  Time spent stopped counts toward the wait.  Ctrl-C ends "
    "a foreground sleep.",
+   1},
+  {"fun", "toy", "fortune|postcard|maze|aquarium|life|selftest",
+   "ASCII toy box: five small games and a logic self-check",
+   "Only installed in the optional entertainment image (make qemu-toys, "
+   "fs-toys.img); the default image does not contain toy.",
    1},
 
   {"accounts", "login", "",
@@ -216,20 +222,40 @@ static struct entry cmds[] = {
   // clang-format on
 };
 
+// toy is only present in the optional fs-toys.img image.  Checking for the
+// program keeps the default image's help listing honest without changing
+// the default build.
+static int
+toy_present(void)
+{
+  int fd = open("/toy", O_RDONLY);
+
+  if (fd < 0)
+    return 0;
+  close(fd);
+  return 1;
+}
+
 int
 main(int argc, char *argv[])
 {
   int i, n = sizeof(cmds) / sizeof(cmds[0]);
-  int nminios = 0;
+  int nminios = 0, visible = 0, has_toy = toy_present();
   char *group = 0;
 
-  for (i = 0; i < n; i++)
+  for (i = 0; i < n; i++) {
+    if (strcmp(cmds[i].name, "toy") == 0 && !has_toy)
+      continue;
+    visible++;
     if (cmds[i].minios)
       nminios++;
+  }
 
   // help <command>: a single entry, with the detail lines.
   if (argc > 1) {
     for (i = 0; i < n; i++) {
+      if (strcmp(cmds[i].name, "toy") == 0 && !has_toy)
+        continue;
       if (strcmp(cmds[i].name, argv[1]) == 0) {
         printf("%s %s\n", cmds[i].name, cmds[i].args);
         printf("  %s\n", cmds[i].desc);
@@ -243,12 +269,14 @@ main(int argc, char *argv[])
     exit(1);
   }
 
-  printf("miniOS help: %d commands (%d stock xv6, %d added by miniOS)\n", n,
-         n - nminios, nminios);
+  printf("miniOS help: %d commands (%d stock xv6, %d added by miniOS)\n",
+         visible, visible - nminios, nminios);
   printf("entries marked * are added by this project\n");
   printf("run 'help <command>' for a single entry\n\n");
 
   for (i = 0; i < n; i++) {
+    if (strcmp(cmds[i].name, "toy") == 0 && !has_toy)
+      continue;
     if (group == 0 || strcmp(group, cmds[i].group) != 0) {
       group = cmds[i].group;
       printf("%s\n", group);

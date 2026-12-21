@@ -4,9 +4,9 @@
 
 OnyxOS 以 **xv6-riscv**（`riscv` 分支，基线 `9e3161a`）的内核骨架为基础，在其上按批次扩展操作系统能力：进程与内存观测、调度、写时复制、信号与终端作业控制、用户身份与文件权限、虚拟内存映射。开发以「每批只增加一个可独立验证的能力」为单位推进，每批改动后执行完整回归。
 
-当前版本：**v1.0.0**（2026-12-21），发布说明见 [CHANGELOG.md](CHANGELOG.md)。阶段一至四已完成，批次 14–27 已交付，阶段五已完成整体验收。[当前进度](#当前进度)列出主线已有能力与后续计划。
+当前版本：**v1.0.1**（2026-12-21），发布说明见 [CHANGELOG.md](CHANGELOG.md)，项目简介见 [ABOUT.md](ABOUT.md)。阶段一至四已完成，批次 14–27 已交付，阶段五已完成整体验收。[当前进度](#当前进度)列出主线已有能力与后续计划。
 
-- 第一次使用？请阅读[普通用户使用指南](USER_GUIDE.md)，从环境准备、登录到文件操作与备份逐步上手。
+- 第一次使用？请阅读[普通用户使用指南](USER_GUIDE.md)，从环境准备、登录到文件操作与备份逐步上手；想先了解项目定位与发行包内容，请看 [ABOUT.md](ABOUT.md)。
 - 各能力的实现细节与验收结论见[开发手册](docs/README.md)。
 - 开发环境、验证流程与提交要求见 [AGENTS.md](AGENTS.md)。
 
@@ -75,7 +75,8 @@ macOS 可用 `brew install riscv64-elf-gcc qemu python@3.12`。
 make qemu          # 构建内核与 fs.img，并启动 QEMU
 make fs-toys.img   # 可选娱乐镜像：在常规程序之外额外包含 toy
 make qemu-toys     # 用 fs-toys.img 启动（默认 fs.img 不包含 toy）
-make clean         # 清理构建产物，会一并删除 fs.img 与 fs-toys.img
+make package       # 生成发行包 dist/onyxos-v<版本>.tar.gz（源码 + 预编译镜像 + run.sh）
+make clean         # 清理构建产物，会一并删除 fs.img、fs-toys.img 与 dist/
 ```
 
 QEMU 默认参数为 `-m 128M -smp 3`，可用 `make qemu CPUS=1` 改变 hart 数。

@@ -1,5 +1,7 @@
 K=kernel
 U=user
+VERSION := $(shell cat VERSION)
+PKG = onyxos-v$(VERSION)
 
 OBJS = \
   $K/entry.o \
@@ -270,6 +272,7 @@ clean:
 	mkfs/mkfs .gdbinit \
         $U/usys.S \
 	$(UPROGS) $(TOYS)
+	rm -rf dist
 
 # try to generate a unique GDB port
 GDBPORT = $(shell expr `id -u` % 5000 + 25000)
@@ -355,6 +358,24 @@ test:
 
 test-toys: check-qemu-version $K/kernel fs-toys.img
 	CPUS=$(CPUS) $(PYTHON) tests/test-toys.py
+
+# Release package: source from HEAD plus the prebuilt kernel and both disk
+# images, wrapped in dist/onyxos-v<version>.tar.gz with checksums.  Commit
+# first so the archived source and VERSION match.
+.PHONY: package
+package: kernel/kernel fs.img fs-toys.img
+	@if [ -n "$$(git status --porcelain)" ]; then \
+		echo "package: working tree is dirty; commit first" >&2; exit 1; \
+	fi
+	rm -rf dist/$(PKG) dist/$(PKG).tar.gz dist/$(PKG).tar.gz.sha256
+	mkdir -p dist
+	git archive --format=tar --prefix=$(PKG)/ HEAD | tar -x -C dist
+	cp kernel/kernel dist/$(PKG)/kernel/kernel
+	cp fs.img fs-toys.img dist/$(PKG)/
+	cd dist/$(PKG) && python3 -c 'import hashlib, pathlib; files=["kernel/kernel","fs.img","fs-toys.img"]; print("\n".join(f"{hashlib.sha256(pathlib.Path(f).read_bytes()).hexdigest()}  {f}" for f in files))' > SHA256SUMS
+	tar -czf dist/$(PKG).tar.gz -C dist $(PKG)
+	python3 -c 'import hashlib, pathlib; p=pathlib.Path("dist/$(PKG).tar.gz"); pathlib.Path(str(p)+".sha256").write_text(hashlib.sha256(p.read_bytes()).hexdigest()+"  "+p.name+"\n")'
+	@echo "package: dist/$(PKG).tar.gz"
 
 test-common: $K/kernel fs.img
 	$(PYTHON) tests/test-harness.py

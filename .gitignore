@@ -21,3 +21,5 @@ test-xv6.out
 # Host validation artifacts.
 test-results/
 __pycache__/
+# Release packages built by `make package'.
+dist/

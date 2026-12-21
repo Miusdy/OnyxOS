@@ -2,6 +2,22 @@
 
 OnyxOS 按能力阶段与批次交付，版本记录从首个正式版本 `v1.0.0` 开始。
 
+## v1.0.1 — 2026-12-21
+
+文档与发行封装版本，不改变内核或用户程序行为。
+
+### 新增
+
+- `ABOUT.md`：项目简介、设计理念、主要特性、快速开始、发行包内容、验证方式、边界与许可证说明。
+- `VERSION`：版本号 `1.0.1`；`Makefile` 新增 `make package`，从 `HEAD` 归档源码并附预编译 `kernel/kernel`、`fs.img`、`fs-toys.img`、`run.sh`、`SHA256SUMS`，生成 `dist/onyxos-v1.0.1.tar.gz` 与 `.sha256` 校验文件。
+- `run.sh`：直接运行发行包内的预编译内核与镜像（`./run.sh [CPUS]`，`IMG=fs-toys.img ./run.sh` 使用娱乐镜像），无需重新编译。
+- GitHub Release 附件：`onyxos-v1.0.1.tar.gz` 与 `onyxos-v1.0.1.tar.gz.sha256`。
+
+### 验证
+
+- `make fmt && git diff --exit-code` 无差异；`make package` 生成的压缩包解压后 `./run.sh` 可启动默认镜像，`IMG=fs-toys.img ./run.sh` 可运行 `/toy selftest`。
+- 默认镜像与娱乐镜像的构建、回归结果与 v1.0.0 相同（本次未改内核或用户程序代码）；推送后以 GitHub Actions 结果为准。
+
 ## v1.0.0 — 2026-12-21
 
 首个正式版本。项目从 xv6-riscv 骨架演进为带自有交互、诊断工具链与娱乐镜像的个性化 RISC-V 64 位操作系统；阶段一至五与批次 13–27 全部交付，默认镜像与可选娱乐镜像均通过单核/三核回归。

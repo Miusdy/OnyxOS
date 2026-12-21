@@ -1574,7 +1574,7 @@ cd /home/alice
 | 查看项目版本 | `git rev-parse --short HEAD` |
 | 检查镜像是否需要重建 | `make -q fs.img`，再用 `echo $?` 查看结果 |
 | 启动带 DevLink 调试通道的客户机 | `make dev` |
-| 在另一个终端驱动该客户机 | `python3 tools/onyxctl.py ping`、`exec`、`put`、`get` |
+| 在另一个终端驱动该客户机 | `python3 tools/onyxctl.py ping`、`exec`、`exec --stream`、`put`、`get` |
 | 保存源码后自动重建并运行 | `make dev-reload` |
 | 清理并删除镜像，慎用 | `make clean` |
 
@@ -1606,7 +1606,7 @@ cd /home/alice
 | 等待两秒 | `/sleep 2` |
 | 查看系统日志，root 使用 | `/dmesg` |
 | 查看一个程序调用的系统调用 | `/trace -e open /ls /` |
-| 检查内核自身账目（root） | `/check`，只看计数用 `/check --stats` |
+| 检查内核自身账目（root） | `/check`，只看计数用 `/check --stats`，带共享页扫描用 `/check --share` |
 | 查看当前任务 | `jobs` |
 | 将任务恢复至前台 | `fg 12`，替换实际编号 |
 | 将暂停任务在后台继续 | `bg 12`，替换实际编号 |
@@ -1638,7 +1638,8 @@ cd /home/alice
 | `sigtest` | 检查程序中断、暂停和继续 |
 | `fslimit` | 检查目录和文件容量的边界 |
 | `trace`、`tracetest` | 打印某个程序调用的系统调用，并检查这张记录表的正确性 |
-| `check` | 检查内核自己的账目和引用关系；发现不一致时打印 `violation:` 行并以非零状态退出 |
+| `check` | 检查内核自己的账目和引用关系（含页表物理页引用审计）；发现不一致时打印 `violation:` 行并以非零状态退出 |
+| `prof`、`proftest`、`failtest` | 采样剖析（`prof rate US` 可调采样间隔）与故障注入自检 |
 | `mixstress`、`stressfs`、`logstress`、`grind` | 给系统施加大量操作，检查稳定性 |
 | `usertests`、`forktest` | 一组功能检查或程序创建能力检查 |
 | `zombie`、`forphan`、`dorphan` | 制造特定状态，检查系统处理方式 |

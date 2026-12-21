@@ -4,7 +4,7 @@ OnyxOS 是基于 xv6-riscv 的 64 位 RISC-V 操作系统。阶段按能力验�
 
 ## 开发进度
 
-以主线 `975e3a2` 为基准，阶段一至四已完成。批次 14–19 已交付宿主工具、trace、check、DevLink、采样剖析与故障注入。批次 20 已交付 sleep、命令查找、rename/mv、Shell 条件执行与退出状态、shebang 和启动脚本。阶段五已完成整体验收，见[阶段五整体验收](#stage5-validation)。批次 21 已交付命令退出状态与输出错误（基础功能 A），批次 22 已交付用户态 `pwd`（基础功能 B），批次 23 已交付 `O_EXCL` 与最小 `cp`（基础功能 C），批次 24 已交付 `umask`（基础功能 D），批次 25 已交付目录重命名、`rename` 崩溃恢复用例与 Shell 的引号、变量和通配符，后续批次见[未完成部分实施计划](next-plan.md)。
+以主线 `975e3a2` 为基准，阶段一至四已完成。批次 14–19 已交付宿主工具、trace、check、DevLink、采样剖析与故障注入。批次 20 已交付 sleep、命令查找、rename/mv、Shell 条件执行与退出状态、shebang 和启动脚本。阶段五已完成整体验收，见[阶段五整体验收](#stage5-validation)。批次 21 已交付命令退出状态与输出错误（基础功能 A），批次 22 已交付用户态 `pwd`（基础功能 B），批次 23 已交付 `O_EXCL` 与最小 `cp`（基础功能 C），批次 24 已交付 `umask`（基础功能 D），批次 25 已交付目录重命名、`rename` 崩溃恢复用例与 Shell 的引号、变量和通配符，批次 26 已交付 `check` 页表物理页引用审计（16.2）、DevLink 流式 `exec`（17.3）、`prof` 细粒度采样（18）以及 `writei`/`dirlink` 故障注入（19 第二批），后续批次见[未完成部分实施计划](next-plan.md)。
 
 构建入口和功能概览见[项目首页](../README.md)，开发环境、格式与提交要求见[贡献约定](../AGENTS.md)。下文验收结果对应各自记录的版本，计划章节中的命令和接口可能尚未实现。
 
@@ -1531,6 +1531,65 @@ PR 的 Linux 单核与三核作业两次在 `mmaptest` 处失败：写最大文�
 - 通配只匹配最后一段，没有字符类与反斜杠转义，也不递归；展开后的参数总数不能超过 `MAXARG`。
 - 引号不支持反斜杠转义；`export` 的值按整行取。
 
+##### 批次 26 — 诊断与开发设施遗留
+
+**问题**
+
+- `check` 只审计进程、VMA、fd、inode 与位图，页表叶子与 `page_ref` 引用计数之间没有逐页对照，COW 共享页多计或少计不会被发现（16.2）。
+- DevLink 的 `exec` 把输出写进客户机临时文件，命令退出后才回传，长命令在宿主侧看不到进度（17.3）。
+- `prof` 固定每 100 ms 采一个 PC，短用例样本太少，无法判断热点（18）。
+- `failctl` 只有 `kalloc` 与 `copyout`，文件写入与目录项创建的错误路径无法按需触发（19 第二批）。
+
+**交付**
+
+| 子项 | 文件 | 内容 |
+| --- | --- | --- |
+| 26.1 页表审计 | `kernel/check.c`、`kernel/kalloc.c`、`kernel/defs.h` | `kmem_ref_snapshot()` 单锁快照 `page_ref`；`check_pagetables()` 遍历内核与各进程页表，逐页比较页表引用与引用计数；`stats` 追加 `pt_user_leaf`/`pt_kernel_leaf`/`pt_tables`/`pt_private`/`pt_mismatch` |
+| 26.1 测试 | `user/check.c`、`tests/test-xv6.py` | `check --share` 先 fork 一个阻塞在管道上的子进程，使 COW 共享页在扫描期间保持引用计数 2；`check` 专用用例在普通扫描后再跑一次 `--share` |
+| 26.2 流式 exec | `user/agent.c`、`tools/onyxctl.py` | 新增 `exec-stream` 请求（类型 7）与分块响应（类型 8\|0x80）：stdout/stderr 合并到管道，边读边发，最后发 16 字节响应（状态、tick、已发送字节、丢弃字节）；`Client.exec_stream()` 与 `exec --stream` |
+| 26.2 测试 | `tests/test-devlink.py` | 新增 `stream`（先 echo 再 sleep 2 再 echo，断言首块在退出前约 2 秒到达）、`stream-limits`（40000 字节只发 32768、其余计入 dropped）、`stream-failure`、`cli-stream` |
+| 26.3 细粒度采样 | `kernel/prof.h`、`kernel/prof.c`、`kernel/trap.c`、`kernel/defs.h` | `PROF_RATE` 设置 100–100000 us 采样间隔（0 恢复 100 ms）；每 hart 记录下一次 100 ms tick 截止时间，早于 tick 的中断只采样 PC，不推进 `ticks`、不计 CPU 时间、不 yield |
+| 26.3 用户态与测试 | `user/prof.c`、`user/proftest.c` | `prof rate US`、`prof run -i US`；报告写明近似采样与样本数，样本少于 10 提示不足以判断；`proftest` 断言非法间隔被拒绝、1 ms 间隔在 2 tick 内样本充足且 CPU tick 不被放大 |
+| 26.4 故障点 | `kernel/fail.h`、`kernel/fail.c`、`kernel/fs.c` | 新增 `writei`、`dirlink` 故障点（`NFAIL=4`），在修改任何状态前返回 -1；`log_commit` 不加入并在 `fail.h` 说明原因 |
+| 26.4 测试 | `user/failtest.c` | 新增 4 个场景（共 9 个）：普通写入、create、mkdir 在注入下失败、注入自动过期、无残留；每项后用 `kcheck()` 断言零违规 |
+| 文档 | `README.md`、`USER_GUIDE.md`、`docs/README.md`、`docs/next-plan.md` | 命令、DevLink 协议、限制、批次记录与计划状态 |
+
+**设计取舍**
+
+1. **页表审计只统计“拥有的引用”。** 内核身份映射 `[KERNBASE, PHYSTOP)` 与所有地址空间共享的 trampoline 页不计入每页引用；根表按 satp 单独计一次。共享页（`page_ref > 1`）只可能来自 `kref()`，所以要求页表引用数与 `page_ref` 完全相等；`page_ref = 1` 且没有页表引用的页（pipe 缓冲、virtio 队列、`sys_exec`/`psinfo` 临时缓冲）单独计入 `pt_private` 放行，不把无法枚举的内核私有分配误报为泄漏。
+2. **`--share` 用确定性的阻塞子进程制造共享页。** 子进程阻塞在管道读上，父进程扫描期间它仍持有父子共享页的映射；扫描结束后父进程写一个字节放行，不依赖 Shell 后台作业的时序。
+3. **细采样复用每个 hart 唯一的 `stimecmp`。** 只把“下一次 tick 截止时间”提前到采样时刻，并用 `next_tick[]` 区分完整 tick 与仅采样中断；只有完整 tick 推进 `ticks`、`u_ticks`/`k_ticks` 并触发调度，因此细间隔不会放大 CPU 时间统计。微秒换算按 QEMU virt 的 10 MHz timebase。
+4. **流式输出新增协议类型而不是改写 `exec` 响应。** 默认 `exec` 的临时文件路径、分离 stdout/stderr 与 32 KiB 上限完全不变；流式模式合并两个通道换取单管道与单线程 agent 的简单性。超过 32 KiB 后继续从管道读取并丢弃，避免子进程阻塞在满管道上；流式请求不重试，避免重复执行有副作用的命令。
+5. **第二批故障点只加入有干净错误返回的路径。** `writei`/`dirlink` 在入口返回 -1，`create`、`link`、`mkdir`、`filewrite` 已有清理或错误返回；`unlink` 与 `rename` 把目录项写入当作不可失败（直接 `panic`），已如实列为限制。`log_commit` 没有失败返回路径，跳过或半写提交会留下已占用日志块与未提交日志头，因此不加入。
+
+**验收结果**
+
+环境：macOS 27.3（arm64）、QEMU 11.1.4、riscv64-elf-gcc 16.2.0、Python 3.13.12、clang-format 21.1.8。
+
+| 命令 | 结果 |
+| --- | --- |
+| `make fmt && git diff --exit-code` | 无差异 |
+| `make test` | 退出码 0 |
+| `test-harness.py` / `test-auth.py` / `test-syscalls.py` / `test-tools.py --qemu` | 21 / 1 / 5 / 38 项通过 |
+| `test-stage3.py`（单核 / 三核） | 2/2 |
+| `test-shell.py`（单核 / 三核） | 14/14 |
+| `test-xv6.py dedicated`（单核 / 三核） | 18/18，`check` 先普通扫描再 `--share` 扫描，均 `violations=0`、`pt_mismatch=0`；`proftest` 约 6.7 s，1 ms 间隔在 2 tick 内约 133 个样本、CPU tick 只增加 2；`failtest` 9 个场景 |
+| `test-devlink.py`（单核 / 三核） | 12/12，新增 `stream`、`stream-limits`、`stream-failure`、`cli-stream`；首块约 2.1 s 早于退出到达 |
+| `test-xv6.py usertests`（单核 / 三核） | `ALL TESTS PASSED`，136.2 s / 131.1 s |
+| `test-xv6.py crash`（单核 / 三核） | PASS，8.7 s / 8.7 s |
+| 镜像 | `mkfs` 分配 2871 块（批次 25 为 2841 块，新增约 30 块来自 `prof`/`proftest`/`check`/`failtest`/`agent`）；启动后 `df` 为 2874/3600 块（余 726）、inode 73/200 |
+
+`check --share` 的统计显示共享页场景下 `pt_user_leaf` 由 39 增至 45、`pt_private` 由 3 增至 4（子进程阻塞读持有的管道页），`pt_mismatch=0`。`failtest` 的 4 个新场景在每次注入后调用 `kcheck()`，均无违规。
+
+未执行：Linux CI 的单核/三核矩阵与 macOS CI 构建，合并前以 PR 的 CI 结果为准。
+
+**限制**
+
+- 页表审计是 best-effort 快照；内核私有分配只按“引用计数 1 且无页表引用”放行，无法区分同形态的引用泄漏。
+- 细粒度采样的微秒换算基于 QEMU virt 10 MHz timebase，未在真实硬件验证；周期只在当前 hart 立即生效，其他 hart 最迟在下一个 100 ms tick 跟上。
+- 流式 `exec` 合并 stdout/stderr，上限 32 KiB，超出部分只计数不发送，失败不重试。
+- `writei` 注入对 `sys_unlink`（`unlink: writei`）与 `rename1` 的替换/跨目录分支（`rename: writei target/source/dotdot`）会触发内核 panic；`log_commit` 不是可用故障点。
+
 <a id="functional-fixes-2026-10-05"></a>
 
 ### 功能检查修复日志（2026-10-05）
@@ -2286,6 +2345,8 @@ int check(char *buf, int max);   /* 返回 0 表示未发现违规；-1 表示�
 
 第一批不做全页表物理页引用审计：它成本高，且需要处理跨核并发；把“页表叶子与 `page_state` 引用计数逐页对照”留作 16.2 的可选扩展，先保证进程/VMA/fd/inode/位图这五类能稳定工作。
 
+> 实施状态：16.2 已于批次 26.1 实施（`check_pagetables()` 与 `check --share`），逐页规则与内核私有页放行边界见[批次 26 记录](#batches)。
+
 `nlink == 0` 但仍在 inode 表中的孤儿是崩溃恢复的合法中间态：`check` 在报告里列出它，但不计为违规；只有 `nlink > 0` 且与目录项计数不一致时才计为违规。
 
 ##### 7.4 并发与语义
@@ -2365,6 +2426,8 @@ int check(char *buf, int max);   /* 返回 0 表示未发现违规；-1 表示�
 
 `exec` 第一版把 stdout/stderr 重定向到客户机临时文件（agent 启动时创建 `/tmp`），退出后回传并删除临时文件；这样实现简单，且足以支撑测试。流式输出作为 17.3 的可选扩展，不能阻塞本批验收。
 
+> 实施状态：流式输出已于批次 26.2 实施为 `exec-stream` 请求（类型 7）与分块响应（类型 8|0x80），默认 `exec` 路径不变；合并流、32 KiB 上限与不重试边界见[批次 26 记录](#batches)。
+
 验收：`onyxctl exec "testrun cowtest"` 返回 0；`put` 一个文本文件后 `get` 回来逐字节一致；`stat`、`klog` 正常；非 root 无法直接打开 `/dev/agent`。
 
 ###### 17.4 热重载
@@ -2423,6 +2486,8 @@ int check(char *buf, int max);   /* 返回 0 表示未发现违规；-1 表示�
 
 采样口径：默认每 100 ms tick 一次，长用例足够；短用例需要更细粒度时，再单独增加采样定时器，不在本批承诺。哈希碰撞允许合并，报告必须写“近似采样”，不声称精确调用计数。
 
+> 实施状态：更细粒度采样已于批次 26.3 实施为 `PROF_RATE`（100–100000 us，0 恢复 100 ms）：早于 tick 的定时器中断只采样，不推进 `ticks`/CPU 时间/调度；报告给出样本数并在少于 10 个样本时提示不足以判断。详见[批次 26 记录](#batches)。
+
 ##### 9.3 panic 回溯
 
 - 在 `printk.c` 增加 `backtrace()`：从当前 `s0` 帧指针沿内核栈回溯，打印 `pc`、`ra`、`sp`，限制最大帧数（如 32）；
@@ -2463,6 +2528,8 @@ int failctl(const char *name, int skip, int times, int flags);
 - 默认关闭；配置由自旋锁保护，热路径只读一个全局 `fail_active`，关闭时开销为一次分支；
 - 第一批故障点：`kalloc`、`mmap_fault`、`copyout`、`bio_read`、`bio_write`；
 - `writei`、`dirlink`、`log_commit` 作为第二批，只有在失败语义已经写清楚、且不会把文件系统置于未定义状态时才加入；
+
+> 实施状态：批次 26.4 加入 `writei` 与 `dirlink`（修改状态前返回 -1，`failtest` 用 `kcheck()` 验证回滚后零违规）。`writei` 对 `unlink` 与 `rename` 中把目录项写入当作不可失败的调用方会触发内核 panic，已如实列为已知限制。`log_commit` 未加入：`commit()` 没有失败返回路径，`sync()` 与调用方都把它视为不可失败，跳过或半写提交会留下已占用日志块与未提交日志头，当前设计没有可注入的干净失败语义。详见[批次 26 记录](#batches)。
 - 注入失败返回调用点原本的错误值（通常是 0 或 -1），不额外 panic；是否 panic 由调用点决定。
 
 ##### 10.3 `failtest`
@@ -2660,7 +2727,7 @@ python3 tools/onyxctl.py exec "/trace /tmp/echo hello"
 
 ### 基础功能完善设计
 
-> 状态：设计提案。A 已由批次 21 实施（见[批次实施记录](#batches)），B、C、D 尚未实施；不代表当前命令或接口已可用。
+> 状态：设计提案。A、B、C、D 已分别由批次 21–24 实施（见[批次实施记录](#batches)）；实施中的差异以各批记录为准。
 > 日期：2026-11-02。扫描基线：本地 HEAD `105d33e` 及当前工作区文档。
 > 最新计划：[开发环境能力计划（批次 14–20）](#batch14-dev-experience-plan)，日期 2026-10-17，已合并；后续批次见[未完成部分实施计划](next-plan.md)。
 > 本文补充基础使用体验，不重新分配批次编号；与原计划有差异的建议必须在对应实施批次中同步定稿。没有查询远端计划或重新验证历史 CI。

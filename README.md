@@ -4,7 +4,7 @@
 
 OnyxOS 以 **xv6-riscv**（`riscv` 分支，基线 `9e3161a`）的内核骨架为基础，在其上按批次扩展操作系统能力：进程与内存观测、调度、写时复制、信号与终端作业控制、用户身份与文件权限、虚拟内存映射。开发以「每批只增加一个可独立验证的能力」为单位推进，每批改动后执行完整回归。
 
-阶段一至四已完成，批次 14–20 已部分交付。[当前进度](#当前进度)列出主线已有能力和阶段五的剩余工作。
+阶段一至四已完成，批次 14–26 已交付，阶段五已完成整体验收。[当前进度](#当前进度)列出主线已有能力与后续计划。
 
 - 第一次使用？请阅读[普通用户使用指南](USER_GUIDE.md)，从环境准备、登录到文件操作与备份逐步上手。
 - 各能力的实现细节与验收结论见[开发手册](docs/README.md)。
@@ -124,10 +124,10 @@ QEMU 默认参数为 `-m 128M -smp 3`，可用 `make qemu CPUS=1` 改变 hart �
 | `fslimit [n]` | 目录与容量边界自检：跨间接块、上限推导、inode / 块耗尽与名字截断 |
 | `trace [-f] [-o file] [-e call,...] command` | 系统调用飞行记录：按 pid/ppid 打印参数、路径与返回值；`-p PID` 附着到已有进程 |
 | `tracetest` | 飞行记录器自检：失败调用、ppid、按 pid 附着、关闭、权限过滤、回绕、并发写者与 CLEAR |
-| `check [--stats]` | 内核不变式检查：进程表、VMA、fd、inode/目录、位图、日志头与页分配器；`--stats` 只打印计数 |
-| `prof run cmd` | 采样剖析：每 100 ms 采一个 PC，输出热点地址，配 `tools/symbolize.py` 还原 |
-| `proftest` | 采样剖析自检：用户/内核模式区分、停止后不再变化、清空生效 |
-| `failtest` | 故障注入自检：`kalloc`/`copyout` 失败后系统恢复、无泄漏 |
+| `check [--stats \| --share]` | 内核不变式检查：进程表、VMA、fd、inode/目录、位图、日志头、页分配器与页表物理页引用审计；`--stats` 只打印计数，`--share` 在 fork 出的子进程保持 COW 共享页时扫描 |
+| `prof rate US` / `prof run [-i US] cmd` | 采样剖析：默认每 100 ms 采一个 PC，可设 100–100000 us 间隔，输出近似样本数、热点地址，配 `tools/symbolize.py` 还原 |
+| `proftest` | 采样剖析自检：用户/内核模式区分、停止后不再变化、清空生效、细粒度间隔不放大 CPU tick |
+| `failtest` | 故障注入自检：`kalloc`/`copyout`/`writei`/`dirlink` 失败后系统恢复、无泄漏且 `check` 零违规 |
 | `renametest` | `rename` 自检：同目录/跨目录、覆盖目标、同 inode、拒绝目录 |
 | `excltest` | `O_EXCL` 自检：拒绝已存在的名称、不带 `O_CREATE` 时拒绝、描述符耗尽时失败留下的空文件 |
 
@@ -153,6 +153,7 @@ cat addresses.txt | python3 tools/symbolize.py   # 也可从 stdin 读
 make dev                                         # 启动带 DevLink 的客户机
 python3 tools/onyxctl.py ping                    # 探活
 python3 tools/onyxctl.py exec testrun cowtest    # 在客户机里执行并回收输出
+python3 tools/onyxctl.py exec --stream sh /tmp/script.sh  # 边运行边输出合并流
 python3 tools/onyxctl.py put user/_echo /tmp/echo 0755
 python3 tools/onyxctl.py get /tmp/echo ./echo.back
 python3 tools/onyxctl.py stat /etc/passwd
@@ -171,6 +172,7 @@ DevLink 说明：
 - 设备节点由 `init` 在每次启动时创建并 `chmod 0600`；只有 root 能打开。宿主 socket 位于临时路径，属于本机开发接口：**没有认证，不要暴露给不可信用户或转发到网络**。
 - 协议为 12 字节帧头（magic/type/flags/length/id）加负载，单帧 4 KiB，单次请求/响应上限 64 KiB，支持分片；`exec` 不经过 shell，引号与管道由调用者自行拆分。
 - `exec` 把 stdout/stderr 重定向到客户机 root 私有目录 `/dev/ag-output` 内的临时文件，退出后回传并删除；单路输出最多 32 KiB。
+- `exec --stream`（协议类型 7/8）把 stdout/stderr 合并到管道，子进程运行期间按块回传，最终响应给出状态、tick、已发送与丢弃字节数；流式上限 32 KiB，超出部分继续排空并计入 dropped；流式请求不重试，需要分离 stdout/stderr 时仍用普通 `exec`。
 - `onyxctl.py` 的每个请求都有超时和请求 id，只读请求允许重试；失败时报告请求 id 与已收字节数，不无限等待。`klog --cursor-file FILE --follow` 按 seq 游标增量拉日志；`put -`/`get -` 走 stdin/stdout；`watch` 可以监视整个目录或单个 `.c` 文件。
 
 `put` 的边界：
@@ -201,8 +203,8 @@ DevLink 说明：
 | 虚拟内存映射 | `mmap()` / `munmap()` → `mmaptest` |
 | 目录与容量边界 | `fsinfo()` 会计 + 边界断言 → `fslimit` |
 | 系统调用飞行记录与 panic 现场 | `tracectl()` / `traceread()` → `trace` / `tracetest` |
-| 内核不变式检查（诊断快照） | `kcheck()` → `check` |
-| 采样剖析（1 tick = 100 ms） | `profctl()` / `profdump()` → `prof` / `proftest` |
+| 内核不变式检查（诊断快照，含页表引用审计） | `kcheck()` → `check` / `check --share` |
+| 采样剖析（默认 1 tick = 100 ms，可调至 100 us） | `profctl()` / `profdump()` → `prof` / `proftest` |
 | 宿主镜像工具与符号化 | `tools/onyxfs.py`（`ls`/`cat`/`stat`/`fsck`/`put`）、`tools/symbolize.py` → `tests/test-tools.py` |
 | 排他创建与文件复制 | `open(O_CREATE \| O_EXCL)` → `cp` |
 | 进程级创建掩码 | `umask()` → Shell 内建 `umask` |
@@ -302,8 +304,11 @@ if (p != MAP_FAILED) {
 | 批次 14–17 | 已完成 | 依次交付宿主镜像工具与地址符号化、系统调用追踪 `trace`、内核不变式检查 `check`、宿主与客户机控制通道 DevLink。 |
 | 批次 18、19 | 已完成 | 批次 18 交付采样剖析 `prof` 与 panic 回溯，批次 19 交付故障注入 `failctl` 与 `failtest`。 |
 | 批次 20 | 已完成 | 20.1 `rename`/`mv`，20.2 `sleep` 与命令查找，20.3 `$?`、`&&`/`||`、shebang 与 `/etc/rc` 均已交付。 |
+| 批次 21–24 | 已完成 | 依次交付命令退出状态与输出错误、用户态 `pwd`、`O_EXCL` 与最小 `cp`、`umask`。 |
+| 批次 25 | 已完成 | 目录重命名与崩溃恢复用例、Shell 的引号、`$VAR`/`export` 与通配符。 |
+| 批次 26 | 已完成 | `check` 页表物理页引用审计、DevLink 流式 `exec`、`prof` 细粒度采样、`writei`/`dirlink` 故障注入。 |
 
-批次 14–20 全部交付后，阶段五已完成整体验收，记录见[阶段五验收](docs/README.md#stage5-validation)。各批的实现与验收条件见[批次实施记录](docs/README.md#batches)和[批次 14–20 开发计划](docs/README.md#batch14-dev-experience-plan)。
+批次 14–20 全部交付后，阶段五已完成整体验收，记录见[阶段五验收](docs/README.md#stage5-validation)。批次 21–26 的实现与验收条件见[批次实施记录](docs/README.md#batches)和[未完成部分实施计划](docs/next-plan.md)；剩余条目（批次 27 可选的 `toy` 与需单独立项的方向级工作）见该计划。
 
 ## 后续规划
 
@@ -369,9 +374,12 @@ make test  # 顺序运行公共测试、Linux CI 对应的单核和三核客户�
 - **调度器每 tick 做一次 O(NPROC) 全表扫描**：优先级不继承，子进程从默认优先级开始，需显式 `setprio`。
 - **日志是诊断输出，不是可靠通道**：环形缓冲区在拷贝期间回绕时，输出尾部可能是新旧文本的混合。
 - **`check` 是诊断快照，不是原子快照**：只在 root、同一时刻只允许一个扫描，结果在系统空闲时最可靠；并发修改可能造成单条假阳性。它只报告不修复，最多记录 16 条违规，其余只计数。
+- **页表引用审计的边界**：`check` 逐页把页表引用（用户叶子映射、内核非直接映射叶子、非叶子页表页、根表）与 `page_ref` 对照；共享页（引用计数 > 1）要求页表引用数完全相等，内核映像页要求计数为 1 且无页表引用。`pipe` 缓冲、virtio 队列、`sys_exec`/`psinfo` 临时缓冲等内核私有分配无法按页枚举，只按“引用计数为 1 且无页表引用”放行，因此不能区分同形态的引用泄漏；遍历运行中进程的页表仍可能与缺页或退出并发，报告为 best-effort。
+- **采样间隔只在 QEMU virt 的 10 MHz timebase 下换算**：`PROF_RATE` 以微秒计（100–100000，0 恢复 100 ms），内核把早于 tick 的定时器中断当作仅采样中断，不推进 `ticks`、不计入 `u_ticks`/`k_ticks`、不触发调度；换算未在真实硬件验证。报告只给 PC 近似样本数与哈希合并后的计数，样本少于 10 时提示不足以判断。
+- **故障注入的 panic 路径**：`failctl` 支持 `kalloc`、`copyout`、`writei`、`dirlink`；`writei` 注入对把目录项写入当作不可失败的调用方会导致内核 panic（`unlink` 的 `unlink: writei`，`rename` 替换目标与跨目录改名时的 `rename: writei target/source/dotdot`）。`log_commit` 没有加入：`commit()` 没有失败返回路径，`sync()` 与调用方都把它视为不可失败，跳过或半写提交会留下已占用日志块与未提交日志头，当前设计没有可注入的干净失败语义。
 - **`check` 的位图自洽不是“开机后可独立验证”的**：`fs_nused_blocks` / `fs_nused_inodes` 在启动时按位图和 inode 表重新校准，所以两者在运行中天然一致；真正能查出的是**元数据块被标成空闲**这类布局违规。位图与 inode 引用之间的泄漏仍由宿主 `onyxfs.py fsck` 检查。
 - **DevLink 是开发接口**：`make dev` 才有的 virtio-serial 通道 + root 客户机进程，没有认证、没有网络监听；`/dev/agent` 为 0600，`onyxctl` 依赖本机 socket 权限。内核不提供内存读写，所有文件操作仍走既有权限检查。
-- **DevLink 一次只服务一个宿主连接、一个请求**：agent 串行处理请求，`exec` 输出上限 32 KiB，单次传输上限 64 KiB。
+- **DevLink 一次只服务一个宿主连接、一个请求**：agent 串行处理请求，普通 `exec` 输出上限 32 KiB，单次传输上限 64 KiB；流式 `exec` 合并 stdout/stderr，上限同为 32 KiB，超出部分排空后计入 `dropped`，流式请求失败不重试。
 - **Shell 变量的范围**：`exec` 没有环境块，变量只存在于设置它的 Shell，子进程与脚本都看不到；`export` 的值按整行取，展开其中的引号与 `$NAME`，不做通配。最多 16 个变量，名字 31 字节、值 95 字节。
 - **通配符的边界**：只对路径最后一段做匹配，没有字符类、没有反斜杠转义，也不递归子目录；展开后的参数总数不能超过 `MAXARG`，超出时报 `sh: too many arguments`。
 - **目录重命名的边界**：目录可以跨目录移动并更新 `..`，但不能移进自己内部，也不能占用已存在的名称（文件或目录都会被拒绝）；目标已存在时只对普通文件做替换。

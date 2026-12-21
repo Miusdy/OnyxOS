@@ -49,7 +49,7 @@ struct log {
 struct log log;
 
 static void recover_from_log(void);
-static void commit();
+static int commit(void);
 
 void
 initlog(int dev, struct superblock *sb)
@@ -135,6 +135,19 @@ begin_op(void)
       release(&log.lock);
       sleep();
       acquire(&log.lock);
+    } else if (log.lh.n + (log.outstanding + 1) * MAXOPBLOCKS > LOGBLOCKS &&
+               log.outstanding == 0 && log.lh.n > 0) {
+      // A previous commit was deferred by an injected log_commit failure
+      // and the pending transaction no longer leaves room for this one.
+      // Retry it here instead of sleeping for a commit nobody would run.
+      log.committing = 1;
+      release(&log.lock);
+      while (commit() < 0)
+        ;
+      acquire(&log.lock);
+      log.committing = 0;
+      log.ncommit += 1;
+      wakeup(&log);
     } else if (log.lh.n + (log.outstanding + 1) * MAXOPBLOCKS > LOGBLOCKS) {
       // this op might exhaust log space; wait for commit.
       sleep_prepare(&log);
@@ -174,10 +187,16 @@ end_op(void)
   if (do_commit) {
     // call commit w/o holding locks, since not allowed
     // to sleep with locks.
-    commit();
+    int r = commit();
     acquire(&log.lock);
     log.committing = 0;
-    log.ncommit += 1;
+    if (r == 0)
+      log.ncommit += 1;
+    // r < 0: injected commit failure.  Nothing was written to the log or
+    // the home blocks, so the transaction stays pending in log.lh (its
+    // buffers stay pinned) and is retried by the next commit, a begin_op
+    // that needs log space, or sync().  A crash before a retry loses the
+    // whole transaction atomically and leaves the old consistent state.
     wakeup(&log);
     release(&log.lock);
   }
@@ -199,16 +218,22 @@ write_log(void)
   }
 }
 
-static void
-commit()
+// Commit the current transaction.  Returns 0 when it committed or there was
+// nothing to commit, -1 when the log_commit fault point deferred it before
+// any write: log.lh and its pinned buffers are left intact for a retry.
+static int
+commit(void)
 {
   if (log.lh.n > 0) {
+    if (fail_hit("log_commit"))
+      return -1;
     write_log();      // Write modified blocks from cache to log
     write_head();     // Write header to disk -- the real commit
     install_trans(0); // Now install writes to home locations
     log.lh.n = 0;
     write_head(); // Erase the transaction from the log
   }
+  return 0;
 }
 
 // Caller has modified b->data and is done with the buffer.
@@ -247,17 +272,34 @@ uint64
 sys_sync(void)
 {
   acquire(&log.lock);
-  if (log.committing || log.outstanding > 0) {
-    int n = log.ncommit + 1;
-    while (log.ncommit < n) {
+  for (;;) {
+    if (log.committing || log.outstanding > 0) {
+      // Wait for the commit in flight or the outstanding FS operations to
+      // finish.  A commit deferred by an injected failure wakes us too, and
+      // the pending branch below then retries it.
       sleep_prepare(&log);
       release(&log.lock);
       sleep();
       acquire(&log.lock);
+      continue;
     }
+    if (log.lh.n > 0) {
+      // A deferred commit: flush it now so sync really means everything in
+      // the log reached its home blocks.  The injection is finite, so the
+      // retry loop terminates.
+      log.committing = 1;
+      release(&log.lock);
+      while (commit() < 0)
+        ;
+      acquire(&log.lock);
+      log.committing = 0;
+      log.ncommit += 1;
+      wakeup(&log);
+      continue;
+    }
+    release(&log.lock);
+    return 0;
   }
-  release(&log.lock);
-  return 0;
 }
 
 // Validate the in-memory log header for check().  On return *n is the

@@ -11,16 +11,19 @@
 // writei target/source/dotdot) -- so arming writei for a process that runs
 // those paths panics the kernel; this is a known limitation, not hidden.
 //
-// log_commit is deliberately not a point: commit() has no failure return,
-// callers and sync() treat it as infallible, and skipping or half-writing a
-// commit leaves pinned log blocks and an uncommitted header.  There is no
-// clean failure semantic to inject without a rollback design.
+// log_commit defers the commit: commit() returns -1 before writing anything,
+// so the transaction stays pending in log.lh with its buffers pinned and the
+// disk keeps the old consistent state.  The next commit (another FS op, a
+// begin_op that needs log space, or sync()) retries it; a crash before a
+// retry loses the whole transaction atomically.  Callers of end_op cannot see
+// the failure because end_op() returns void, which matches the fact that xv6
+// only promises durability after sync().
 
 #ifndef XV6_FAIL_H
 #define XV6_FAIL_H
 
 #define FAILNAME 16
-#define NFAIL    4
+#define NFAIL    5
 
 struct failpoint {
   char name[FAILNAME];

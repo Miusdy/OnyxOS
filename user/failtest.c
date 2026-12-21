@@ -177,9 +177,84 @@ main(void)
   unlink_quiet("/failtest-dir");
   check_clean("dirlink on mkdir");
 
+  // 10. log_commit: the commit is deferred before any log write, the
+  // transaction stays pending, and the next FS operation commits it.  A
+  // read-only open has no logged blocks and must not consume the injection.
+  {
+    int f = open("/failtest-lc", O_CREATE | O_RDWR);
+    char buf[16];
+    int n;
+
+    if (f < 0)
+      fail("create failtest-lc");
+    if (write(f, "base", 4) != 4)
+      fail("baseline write failtest-lc");
+    close(f);
+    if (failctl("log_commit", 0, 1, getpid()) < 0)
+      fail("arm log_commit");
+    if ((f = open("/failtest-lc", O_RDONLY)) < 0)
+      fail("read-only open under log_commit");
+    close(f);
+    if ((f = open("/failtest-lc", O_WRONLY | O_APPEND)) < 0)
+      fail("open for write under log_commit");
+    if (write(f, "more", 4) != 4)
+      fail("write with deferred commit");
+    check_clean("log_commit deferred");
+    if (write(f, "tail", 4) != 4)
+      fail("write after deferred commit");
+    close(f);
+    if ((f = open("/failtest-lc", O_RDONLY)) < 0)
+      fail("reopen failtest-lc");
+    n = read(f, buf, sizeof(buf) - 1);
+    close(f);
+    if (n != 12)
+      fail("size after deferred commit");
+    buf[n] = 0;
+    if (strcmp(buf, "basemoretail") != 0)
+      fail("content after deferred commit");
+    unlink_quiet("/failtest-lc");
+    check_clean("log_commit retried");
+  }
+
+  // 11. log_commit + sync: sync flushes the deferred transaction instead of
+  // returning while it is still pending.
+  {
+    int f = open("/failtest-lc2", O_CREATE | O_RDWR);
+    char buf[16];
+    int n;
+
+    if (f < 0)
+      fail("create failtest-lc2");
+    if (write(f, "one", 3) != 3)
+      fail("baseline write failtest-lc2");
+    close(f);
+    if (failctl("log_commit", 0, 1, getpid()) < 0)
+      fail("arm log_commit for sync");
+    if ((f = open("/failtest-lc2", O_WRONLY | O_APPEND)) < 0)
+      fail("open failtest-lc2 for write");
+    if (write(f, "two", 3) != 3)
+      fail("write with deferred commit before sync");
+    check_clean("log_commit deferred before sync");
+    if (sync() != 0)
+      fail("sync failed");
+    check_clean("log_commit flushed by sync");
+    close(f);
+    if ((f = open("/failtest-lc2", O_RDONLY)) < 0)
+      fail("reopen failtest-lc2");
+    n = read(f, buf, sizeof(buf) - 1);
+    close(f);
+    if (n != 6)
+      fail("size after sync");
+    buf[n] = 0;
+    if (strcmp(buf, "onetwo") != 0)
+      fail("content after sync");
+    unlink_quiet("/failtest-lc2");
+    check_clean("log_commit after sync cleanup");
+  }
+
   if (memfree() < base)
     fail("memory leaked after the injected failures");
 
-  printf("failtest: OK (9 cases)\n");
+  printf("failtest: OK (11 cases)\n");
   exit(0);
 }

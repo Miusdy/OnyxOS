@@ -43,7 +43,7 @@
 4. **提交说明**：包含问题、行为变化、测试结果、仍有限制；未执行项如实写明。
 5. **文档同步**：`README.md`、`docs/README.md`（批次实施记录与进度）、`USER_GUIDE.md`；新增用户程序同步 `Makefile` 的 `UPROGS` 与 `user/help.c`。
 6. **新增系统调用**：在 `kernel/syscall.h`、`kernel/syscall.c`、`kernel/defs.h`、`user/user.h`、`user/usys.pl` 五处同步登记，并加编译期断言或宿主测试防止漏项。
-7. **镜像预算**：`FSSIZE = 3600`、`NINODES = 200`，批次 26 后 `mkfs` 分配 2871 块、启动后 `df` 为 2874/3600 块（余 726 块）、inode 73/200。Linux CI 的构建比 macOS 多约 95 块，而 `mmaptest` 需要约 270 个空闲数据块（实测 272 块空闲仍通过），余量仍足够；新增程序或把工具函数放进 `ulib` 前仍要复核 `df`。`FSSIZE` 已于批次 24 之后单独从 3200 调到 3600（评估见手册的容量调整记录），不要夹在某个批次里顺手再改。
+7. **镜像预算**：`FSSIZE = 3600`、`NINODES = 200`，批次 26 后 `mkfs` 分配 2874 块、启动后 `df` 为 2877/3600 块（余 723 块）、inode 73/200。Linux CI 的构建比 macOS 多约 95 块，而 `mmaptest` 需要约 270 个空闲数据块（实测 272 块空闲仍通过），余量仍足够；新增程序或把工具函数放进 `ulib` 前仍要复核 `df`。`FSSIZE` 已于批次 24 之后单独从 3200 调到 3600（评估见手册的容量调整记录），不要夹在某个批次里顺手再改。
 8. **不提交**：`fs.img`、`kernel/kernel`、`test-results/`、`test-xv6.out`、`.venv/`、编辑器配置与个人绝对路径。
 9. **跑 `make test` 前先删掉 `fs.img`**：测试会改写镜像（有的用例会把 inode 或数据块填满），而 `make` 只看时间戳，不会因为镜像被改写而重建；`test-tools.py` 的冒烟用例直接使用现有镜像，于是会读到上一轮留下的脏镜像而误报失败。
 
@@ -138,7 +138,7 @@
 | 16.2 页表物理页引用审计 | `kernel/check.c` 的 `check_pagetables()`、`kernel/kalloc.c` 的 `kmem_ref_snapshot()`、`check --share` | 逐页对照页表引用与 `page_ref`：共享页要求计数完全相等，内核映像页要求计数 1 且无页表引用；内核私有分配只按“计数 1 且无页表引用”放行；报告 best-effort。`check` 专用用例先普通扫描再 `--share` 扫描，均 `violations=0`、`pt_mismatch=0`。 |
 | 17.3 DevLink 流式输出 | `user/agent.c` 的 `exec-stream`（类型 7）与分块响应（类型 8\|0x80）、`tools/onyxctl.py` 的 `exec_stream()` / `exec --stream` | 默认 `exec` 的临时文件路径与分离 stdout/stderr 不变；流式合并 stdout/stderr，32 KiB 上限，超出排空并计入 `dropped`；失败不重试。`test-devlink.py` 用“先输出再 sleep 2”的脚本证明首块在退出前到达，并覆盖上限与失败状态。 |
 | 18 更细粒度采样 | `PROF_RATE`（100–100000 us，0 恢复 100 ms）、`trap.c` 的每 hart tick 截止时间与仅采样中断、`prof rate US` / `prof run -i US` | 仅采样中断不推进 `ticks`、不计入 `u_ticks`/`k_ticks`、不触发 yield；报告给出近似样本数，少于 10 个提示不足以判断。`proftest` 在单核/三核断言 1 ms 间隔 2 tick 内约 133 个样本且 CPU tick 只增加 2。换算基于 QEMU virt 10 MHz timebase，未在真实硬件验证。 |
-| 19 第二批故障点 | `writei`、`dirlink` 注入点（`NFAIL=4`）与 `failtest` 新场景 | 两个故障点在修改状态前返回 -1，`failtest` 覆盖普通写、create、mkdir 失败后的回滚并用 `kcheck()` 断言零违规。`writei` 对 `unlink`/`rename` 的不可失败调用方会 panic，列为已知限制。`log_commit` 未加入：`commit()` 无失败返回路径，跳过或半写提交会留下已占用日志块与未提交日志头，当前设计没有干净失败语义。 |
+| 19 第二批故障点 | `writei`、`dirlink`、`log_commit` 注入点（`NFAIL=5`）与 `failtest` 新场景 | `writei`/`dirlink` 在修改状态前返回 -1，`failtest` 覆盖普通写、create、mkdir 失败后的回滚并用 `kcheck()` 断言零违规。`log_commit` 让 `commit()` 在写任何块前返回失败，事务留在 `log.lh` 中，由下一次 FS 操作、需要日志空间的 `begin_op()` 或 `sync()` 重试；重试前崩溃整笔丢失并回到旧状态。`writei` 对 `unlink`/`rename` 的不可失败调用方会 panic，列为已知限制。 |
 
 ## 10. 批次 27（可选）— 娱乐功能 `toy`
 

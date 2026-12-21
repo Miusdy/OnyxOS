@@ -127,7 +127,7 @@ QEMU 默认参数为 `-m 128M -smp 3`，可用 `make qemu CPUS=1` 改变 hart �
 | `check [--stats \| --share]` | 内核不变式检查：进程表、VMA、fd、inode/目录、位图、日志头、页分配器与页表物理页引用审计；`--stats` 只打印计数，`--share` 在 fork 出的子进程保持 COW 共享页时扫描 |
 | `prof rate US` / `prof run [-i US] cmd` | 采样剖析：默认每 100 ms 采一个 PC，可设 100–100000 us 间隔，输出近似样本数、热点地址，配 `tools/symbolize.py` 还原 |
 | `proftest` | 采样剖析自检：用户/内核模式区分、停止后不再变化、清空生效、细粒度间隔不放大 CPU tick |
-| `failtest` | 故障注入自检：`kalloc`/`copyout`/`writei`/`dirlink` 失败后系统恢复、无泄漏且 `check` 零违规 |
+| `failtest` | 故障注入自检：`kalloc`/`copyout`/`writei`/`dirlink`/`log_commit` 失败后系统恢复、无泄漏且 `check` 零违规 |
 | `renametest` | `rename` 自检：同目录/跨目录、覆盖目标、同 inode、拒绝目录 |
 | `excltest` | `O_EXCL` 自检：拒绝已存在的名称、不带 `O_CREATE` 时拒绝、描述符耗尽时失败留下的空文件 |
 
@@ -306,7 +306,7 @@ if (p != MAP_FAILED) {
 | 批次 20 | 已完成 | 20.1 `rename`/`mv`，20.2 `sleep` 与命令查找，20.3 `$?`、`&&`/`||`、shebang 与 `/etc/rc` 均已交付。 |
 | 批次 21–24 | 已完成 | 依次交付命令退出状态与输出错误、用户态 `pwd`、`O_EXCL` 与最小 `cp`、`umask`。 |
 | 批次 25 | 已完成 | 目录重命名与崩溃恢复用例、Shell 的引号、`$VAR`/`export` 与通配符。 |
-| 批次 26 | 已完成 | `check` 页表物理页引用审计、DevLink 流式 `exec`、`prof` 细粒度采样、`writei`/`dirlink` 故障注入。 |
+| 批次 26 | 已完成 | `check` 页表物理页引用审计、DevLink 流式 `exec`、`prof` 细粒度采样、`writei`/`dirlink`/`log_commit` 故障注入。 |
 
 批次 14–20 全部交付后，阶段五已完成整体验收，记录见[阶段五验收](docs/README.md#stage5-validation)。批次 21–26 的实现与验收条件见[批次实施记录](docs/README.md#batches)和[未完成部分实施计划](docs/next-plan.md)；剩余条目（批次 27 可选的 `toy` 与需单独立项的方向级工作）见该计划。
 
@@ -376,7 +376,7 @@ make test  # 顺序运行公共测试、Linux CI 对应的单核和三核客户�
 - **`check` 是诊断快照，不是原子快照**：只在 root、同一时刻只允许一个扫描，结果在系统空闲时最可靠；并发修改可能造成单条假阳性。它只报告不修复，最多记录 16 条违规，其余只计数。
 - **页表引用审计的边界**：`check` 逐页把页表引用（用户叶子映射、内核非直接映射叶子、非叶子页表页、根表）与 `page_ref` 对照；共享页（引用计数 > 1）要求页表引用数完全相等，内核映像页要求计数为 1 且无页表引用。`pipe` 缓冲、virtio 队列、`sys_exec`/`psinfo` 临时缓冲等内核私有分配无法按页枚举，只按“引用计数为 1 且无页表引用”放行，因此不能区分同形态的引用泄漏；遍历运行中进程的页表仍可能与缺页或退出并发，报告为 best-effort。
 - **采样间隔只在 QEMU virt 的 10 MHz timebase 下换算**：`PROF_RATE` 以微秒计（100–100000，0 恢复 100 ms），内核把早于 tick 的定时器中断当作仅采样中断，不推进 `ticks`、不计入 `u_ticks`/`k_ticks`、不触发调度；换算未在真实硬件验证。报告只给 PC 近似样本数与哈希合并后的计数，样本少于 10 时提示不足以判断。
-- **故障注入的 panic 路径**：`failctl` 支持 `kalloc`、`copyout`、`writei`、`dirlink`；`writei` 注入对把目录项写入当作不可失败的调用方会导致内核 panic（`unlink` 的 `unlink: writei`，`rename` 替换目标与跨目录改名时的 `rename: writei target/source/dotdot`）。`log_commit` 没有加入：`commit()` 没有失败返回路径，`sync()` 与调用方都把它视为不可失败，跳过或半写提交会留下已占用日志块与未提交日志头，当前设计没有可注入的干净失败语义。
+- **故障注入的边界**：`failctl` 支持 `kalloc`、`copyout`、`writei`、`dirlink`、`log_commit`；`writei` 注入对把目录项写入当作不可失败的调用方会导致内核 panic（`unlink` 的 `unlink: writei`，`rename` 替换目标与跨目录改名时的 `rename: writei target/source/dotdot`）。`log_commit` 注入让本次 `commit()` 在写入任何日志块或家块之前返回失败：事务保留在日志中（缓冲仍被 pin 住），磁盘保持旧的完整状态；下一次文件系统操作、需要日志空间的 `begin_op()` 或 `sync()` 会重试提交，重试前崩溃会整笔丢失该事务并回到旧状态。`end_op()` 返回 `void`，调用方看不到这次失败，这与 xv6 只在 `sync()` 之后承诺持久化一致。
 - **`check` 的位图自洽不是“开机后可独立验证”的**：`fs_nused_blocks` / `fs_nused_inodes` 在启动时按位图和 inode 表重新校准，所以两者在运行中天然一致；真正能查出的是**元数据块被标成空闲**这类布局违规。位图与 inode 引用之间的泄漏仍由宿主 `onyxfs.py fsck` 检查。
 - **DevLink 是开发接口**：`make dev` 才有的 virtio-serial 通道 + root 客户机进程，没有认证、没有网络监听；`/dev/agent` 为 0600，`onyxctl` 依赖本机 socket 权限。内核不提供内存读写，所有文件操作仍走既有权限检查。
 - **DevLink 一次只服务一个宿主连接、一个请求**：agent 串行处理请求，普通 `exec` 输出上限 32 KiB，单次传输上限 64 KiB；流式 `exec` 合并 stdout/stderr，上限同为 32 KiB，超出部分排空后计入 `dropped`，流式请求失败不重试。

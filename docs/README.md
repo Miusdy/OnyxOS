@@ -4,7 +4,7 @@ OnyxOS 是基于 xv6-riscv 的 64 位 RISC-V 操作系统。阶段按能力验�
 
 ## 开发进度
 
-以主线 `975e3a2` 为基准，阶段一至四已完成。批次 14–19 已交付宿主工具、trace、check、DevLink、采样剖析与故障注入。批次 20 已交付 sleep、命令查找、rename/mv、Shell 条件执行与退出状态、shebang 和启动脚本。阶段五已完成整体验收，见[阶段五整体验收](#stage5-validation)。批次 21 已交付命令退出状态与输出错误（基础功能 A），批次 22 已交付用户态 `pwd`（基础功能 B），批次 23 已交付 `O_EXCL` 与最小 `cp`（基础功能 C），批次 24 已交付 `umask`（基础功能 D），批次 25 已交付目录重命名、`rename` 崩溃恢复用例与 Shell 的引号、变量和通配符，批次 26 已交付 `check` 页表物理页引用审计（16.2）、DevLink 流式 `exec`（17.3）、`prof` 细粒度采样（18）以及 `writei`/`dirlink` 故障注入（19 第二批），后续批次见[未完成部分实施计划](next-plan.md)。
+以主线 `975e3a2` 为基准，阶段一至四已完成。批次 14–19 已交付宿主工具、trace、check、DevLink、采样剖析与故障注入。批次 20 已交付 sleep、命令查找、rename/mv、Shell 条件执行与退出状态、shebang 和启动脚本。阶段五已完成整体验收，见[阶段五整体验收](#stage5-validation)。批次 21 已交付命令退出状态与输出错误（基础功能 A），批次 22 已交付用户态 `pwd`（基础功能 B），批次 23 已交付 `O_EXCL` 与最小 `cp`（基础功能 C），批次 24 已交付 `umask`（基础功能 D），批次 25 已交付目录重命名、`rename` 崩溃恢复用例与 Shell 的引号、变量和通配符，批次 26 已交付 `check` 页表物理页引用审计（16.2）、DevLink 流式 `exec`（17.3）、`prof` 细粒度采样（18）以及 `writei`/`dirlink`/`log_commit` 故障注入（19 第二批），后续批次见[未完成部分实施计划](next-plan.md)。
 
 构建入口和功能概览见[项目首页](../README.md)，开发环境、格式与提交要求见[贡献约定](../AGENTS.md)。下文验收结果对应各自记录的版本，计划章节中的命令和接口可能尚未实现。
 
@@ -1550,8 +1550,8 @@ PR 的 Linux 单核与三核作业两次在 `mmaptest` 处失败：写最大文�
 | 26.2 测试 | `tests/test-devlink.py` | 新增 `stream`（先 echo 再 sleep 2 再 echo，断言首块在退出前约 2 秒到达）、`stream-limits`（40000 字节只发 32768、其余计入 dropped）、`stream-failure`、`cli-stream` |
 | 26.3 细粒度采样 | `kernel/prof.h`、`kernel/prof.c`、`kernel/trap.c`、`kernel/defs.h` | `PROF_RATE` 设置 100–100000 us 采样间隔（0 恢复 100 ms）；每 hart 记录下一次 100 ms tick 截止时间，早于 tick 的中断只采样 PC，不推进 `ticks`、不计 CPU 时间、不 yield |
 | 26.3 用户态与测试 | `user/prof.c`、`user/proftest.c` | `prof rate US`、`prof run -i US`；报告写明近似采样与样本数，样本少于 10 提示不足以判断；`proftest` 断言非法间隔被拒绝、1 ms 间隔在 2 tick 内样本充足且 CPU tick 不被放大 |
-| 26.4 故障点 | `kernel/fail.h`、`kernel/fail.c`、`kernel/fs.c` | 新增 `writei`、`dirlink` 故障点（`NFAIL=4`），在修改任何状态前返回 -1；`log_commit` 不加入并在 `fail.h` 说明原因 |
-| 26.4 测试 | `user/failtest.c` | 新增 4 个场景（共 9 个）：普通写入、create、mkdir 在注入下失败、注入自动过期、无残留；每项后用 `kcheck()` 断言零违规 |
+| 26.4 故障点 | `kernel/fail.h`、`kernel/fail.c`、`kernel/fs.c`、`kernel/log.c` | 新增 `writei`、`dirlink`、`log_commit` 故障点（`NFAIL=5`）；`writei`/`dirlink` 在修改状态前返回 -1；`commit()` 返回 int，`log_commit` 在写任何块前返回失败并保留待提交事务，`end_op`/`begin_op`/`sync` 按重试语义处理 |
+| 26.4 测试 | `user/failtest.c` | 新增 6 个场景（共 11 个）：普通写入、create、mkdir 在注入下失败、注入自动过期、无残留；`log_commit` 延迟提交后由下一次写入与 `sync()` 分别重试成功；每项后用 `kcheck()` 断言零违规 |
 | 文档 | `README.md`、`USER_GUIDE.md`、`docs/README.md`、`docs/next-plan.md` | 命令、DevLink 协议、限制、批次记录与计划状态 |
 
 **设计取舍**
@@ -1560,7 +1560,7 @@ PR 的 Linux 单核与三核作业两次在 `mmaptest` 处失败：写最大文�
 2. **`--share` 用确定性的阻塞子进程制造共享页。** 子进程阻塞在管道读上，父进程扫描期间它仍持有父子共享页的映射；扫描结束后父进程写一个字节放行，不依赖 Shell 后台作业的时序。
 3. **细采样复用每个 hart 唯一的 `stimecmp`。** 只把“下一次 tick 截止时间”提前到采样时刻，并用 `next_tick[]` 区分完整 tick 与仅采样中断；只有完整 tick 推进 `ticks`、`u_ticks`/`k_ticks` 并触发调度，因此细间隔不会放大 CPU 时间统计。微秒换算按 QEMU virt 的 10 MHz timebase。
 4. **流式输出新增协议类型而不是改写 `exec` 响应。** 默认 `exec` 的临时文件路径、分离 stdout/stderr 与 32 KiB 上限完全不变；流式模式合并两个通道换取单管道与单线程 agent 的简单性。超过 32 KiB 后继续从管道读取并丢弃，避免子进程阻塞在满管道上；流式请求不重试，避免重复执行有副作用的命令。
-5. **第二批故障点只加入有干净错误返回的路径。** `writei`/`dirlink` 在入口返回 -1，`create`、`link`、`mkdir`、`filewrite` 已有清理或错误返回；`unlink` 与 `rename` 把目录项写入当作不可失败（直接 `panic`），已如实列为限制。`log_commit` 没有失败返回路径，跳过或半写提交会留下已占用日志块与未提交日志头，因此不加入。
+5. **第二批故障点按“失败可重试、不留下半写状态”加入。** `writei`/`dirlink` 在入口返回 -1，`create`、`link`、`mkdir`、`filewrite` 已有清理或错误返回；`unlink` 与 `rename` 把目录项写入当作不可失败（直接 `panic`），已如实列为限制。`log_commit` 在 `commit()` 写入任何日志块或家块之前返回 -1：`log.lh` 与 pin 住的缓冲保持不变，磁盘仍是旧的完整状态，事务没有半写；下一次 FS 操作的 `end_op()` 会连同新事务一起提交，日志空间不足时 `begin_op()` 自己重试提交，`sync()` 则循环到日志清空，避免等待一个不会发生的提交。重试前崩溃会整笔丢失该事务并回到旧状态，与日志的原子性一致。
 
 **验收结果**
 
@@ -1573,22 +1573,22 @@ PR 的 Linux 单核与三核作业两次在 `mmaptest` 处失败：写最大文�
 | `test-harness.py` / `test-auth.py` / `test-syscalls.py` / `test-tools.py --qemu` | 21 / 1 / 5 / 38 项通过 |
 | `test-stage3.py`（单核 / 三核） | 2/2 |
 | `test-shell.py`（单核 / 三核） | 14/14 |
-| `test-xv6.py dedicated`（单核 / 三核） | 18/18，`check` 先普通扫描再 `--share` 扫描，均 `violations=0`、`pt_mismatch=0`；`proftest` 约 6.7 s，1 ms 间隔在 2 tick 内约 133 个样本、CPU tick 只增加 2；`failtest` 9 个场景 |
+| `test-xv6.py dedicated`（单核 / 三核） | 18/18，`check` 先普通扫描再 `--share` 扫描，均 `violations=0`、`pt_mismatch=0`；`proftest` 约 6.7 s，1 ms 间隔在 2 tick 内约 133 个样本、CPU tick 只增加 2；`failtest` 11 个场景 |
 | `test-devlink.py`（单核 / 三核） | 12/12，新增 `stream`、`stream-limits`、`stream-failure`、`cli-stream`；首块约 2.1 s 早于退出到达 |
-| `test-xv6.py usertests`（单核 / 三核） | `ALL TESTS PASSED`，136.2 s / 131.1 s |
-| `test-xv6.py crash`（单核 / 三核） | PASS，8.7 s / 8.7 s |
-| 镜像 | `mkfs` 分配 2871 块（批次 25 为 2841 块，新增约 30 块来自 `prof`/`proftest`/`check`/`failtest`/`agent`）；启动后 `df` 为 2874/3600 块（余 726）、inode 73/200 |
+| `test-xv6.py usertests`（单核 / 三核） | `ALL TESTS PASSED`，134.1 s / 137.4 s |
+| `test-xv6.py crash`（单核 / 三核） | PASS，9.0 s / 8.4 s |
+| 镜像 | `mkfs` 分配 2874 块（批次 25 为 2841 块，新增 33 块来自 `prof`/`proftest`/`check`/`failtest`/`agent`）；启动后 `df` 为 2877/3600 块（余 723）、inode 73/200 |
 
-`check --share` 的统计显示共享页场景下 `pt_user_leaf` 由 39 增至 45、`pt_private` 由 3 增至 4（子进程阻塞读持有的管道页），`pt_mismatch=0`。`failtest` 的 4 个新场景在每次注入后调用 `kcheck()`，均无违规。
+`check --share` 的统计显示共享页场景下 `pt_user_leaf` 由 39 增至 45、`pt_private` 由 3 增至 4（子进程阻塞读持有的管道页），`pt_mismatch=0`。`failtest` 的 6 个新场景在每次注入后调用 `kcheck()`，均无违规；`log_commit` 场景确认只读 `open` 不消耗注入、延迟提交后由下一次写入与 `sync()` 分别重试成功。
 
-未执行：Linux CI 的单核/三核矩阵与 macOS CI 构建，合并前以 PR 的 CI 结果为准。
+未执行：Linux CI 的单核/三核矩阵与 macOS CI 构建；推送后以 GitHub Actions 结果为准。
 
 **限制**
 
 - 页表审计是 best-effort 快照；内核私有分配只按“引用计数 1 且无页表引用”放行，无法区分同形态的引用泄漏。
 - 细粒度采样的微秒换算基于 QEMU virt 10 MHz timebase，未在真实硬件验证；周期只在当前 hart 立即生效，其他 hart 最迟在下一个 100 ms tick 跟上。
 - 流式 `exec` 合并 stdout/stderr，上限 32 KiB，超出部分只计数不发送，失败不重试。
-- `writei` 注入对 `sys_unlink`（`unlink: writei`）与 `rename1` 的替换/跨目录分支（`rename: writei target/source/dotdot`）会触发内核 panic；`log_commit` 不是可用故障点。
+- `writei` 注入对 `sys_unlink`（`unlink: writei`）与 `rename1` 的替换/跨目录分支（`rename: writei target/source/dotdot`）会触发内核 panic；`log_commit` 注入的重试前崩溃语义只做了设计说明与常规回归，没有单独加崩溃用例实测。
 
 <a id="functional-fixes-2026-10-05"></a>
 
@@ -2529,7 +2529,7 @@ int failctl(const char *name, int skip, int times, int flags);
 - 第一批故障点：`kalloc`、`mmap_fault`、`copyout`、`bio_read`、`bio_write`；
 - `writei`、`dirlink`、`log_commit` 作为第二批，只有在失败语义已经写清楚、且不会把文件系统置于未定义状态时才加入；
 
-> 实施状态：批次 26.4 加入 `writei` 与 `dirlink`（修改状态前返回 -1，`failtest` 用 `kcheck()` 验证回滚后零违规）。`writei` 对 `unlink` 与 `rename` 中把目录项写入当作不可失败的调用方会触发内核 panic，已如实列为已知限制。`log_commit` 未加入：`commit()` 没有失败返回路径，`sync()` 与调用方都把它视为不可失败，跳过或半写提交会留下已占用日志块与未提交日志头，当前设计没有可注入的干净失败语义。详见[批次 26 记录](#batches)。
+> 实施状态：批次 26.4 加入 `writei`、`dirlink`、`log_commit`（`NFAIL=5`）。`writei`/`dirlink` 在修改状态前返回 -1，`failtest` 用 `kcheck()` 验证回滚后零违规；`writei` 对 `unlink` 与 `rename` 中把目录项写入当作不可失败的调用方会触发内核 panic，已如实列为已知限制。`log_commit` 在 `commit()` 写入任何块前返回失败，事务保留在 `log.lh` 中并由下一次 FS 操作、需要空间的 `begin_op()` 或 `sync()` 重试提交；重试前崩溃会整笔丢失该事务并回到旧状态。详见[批次 26 记录](#batches)。
 - 注入失败返回调用点原本的错误值（通常是 0 或 -1），不额外 panic；是否 panic 由调用点决定。
 
 ##### 10.3 `failtest`

@@ -4,10 +4,12 @@
 // that the injection expired by itself and that nothing leaked.
 
 #include "kernel/types.h"
+#include "kernel/fcntl.h"
 #include "kernel/sysinfo.h"
 #include "user/user.h"
 
 static struct sysinfo si;
+static char chk[4096];
 
 static void
 fail(char *what)
@@ -29,6 +31,27 @@ off(char *name)
 {
   if (failctl(name, 0, 0, 0) < 0)
     fail("disarm");
+}
+
+// A failed operation must not leave a broken file system behind: run the
+// kernel invariant checker (including the page-table audit) and demand a
+// clean report.
+static void
+check_clean(char *what)
+{
+  int n = kcheck(chk, sizeof(chk) - 1);
+
+  if (n != 0) {
+    printf("failtest: check after %s:\n%s\n", what, chk);
+    fail("kernel invariants broken after injected failure");
+  }
+}
+
+static void
+unlink_quiet(char *path)
+{
+  if (unlink(path) < 0)
+    fail("cleanup unlink");
 }
 
 int
@@ -87,9 +110,76 @@ main(void)
   if (failctl("nope", 0, 1, 0) == 0)
     fail("unknown name accepted");
 
+  // 6. writei on a regular write: the syscall fails once, changes nothing,
+  // and the next write succeeds.
+  {
+    int f = open("/failtest-w", O_CREATE | O_RDWR);
+
+    if (f < 0)
+      fail("create failtest-w");
+    if (write(f, "abc", 3) != 3)
+      fail("baseline write");
+    if (failctl("writei", 0, 1, getpid()) < 0)
+      fail("arm writei");
+    if (write(f, "xyz", 3) != -1)
+      fail("write succeeded under writei injection");
+    if (write(f, "ok", 2) != 2)
+      fail("writei injection did not expire");
+    close(f);
+    unlink_quiet("/failtest-w");
+    check_clean("writei on write");
+  }
+
+  // 7. writei during create: dirlink fails, create must free the new inode
+  // and leave no name behind.
+  if (failctl("writei", 0, 1, getpid()) < 0)
+    fail("arm writei for create");
+  if (open("/failtest-w2", O_CREATE | O_RDWR) >= 0)
+    fail("create succeeded under writei injection");
+  if (open("/failtest-w2", O_RDONLY) >= 0)
+    fail("failed create left a name behind");
+  {
+    int f = open("/failtest-w2", O_CREATE | O_RDWR);
+    if (f < 0)
+      fail("writei injection did not expire for create");
+    close(f);
+  }
+  unlink_quiet("/failtest-w2");
+  check_clean("writei on create");
+
+  // 8. dirlink on create: the lookup/allocate path runs, dirlink returns -1
+  // before writing, and cleanup must leave neither name nor inode.
+  if (failctl("dirlink", 0, 1, getpid()) < 0)
+    fail("arm dirlink");
+  if (open("/failtest-d", O_CREATE | O_RDWR) >= 0)
+    fail("create succeeded under dirlink injection");
+  if (open("/failtest-d", O_RDONLY) >= 0)
+    fail("failed create left a name behind");
+  {
+    int f = open("/failtest-d", O_CREATE | O_RDWR);
+    if (f < 0)
+      fail("dirlink injection did not expire");
+    close(f);
+  }
+  unlink_quiet("/failtest-d");
+  check_clean("dirlink on create");
+
+  // 9. dirlink on mkdir: the first dot entry fails, so the new directory
+  // must be rolled back completely.
+  if (failctl("dirlink", 0, 1, getpid()) < 0)
+    fail("arm dirlink for mkdir");
+  if (mkdir("/failtest-dir") == 0)
+    fail("mkdir succeeded under dirlink injection");
+  if (open("/failtest-dir", O_RDONLY) >= 0)
+    fail("failed mkdir left a directory behind");
+  if (mkdir("/failtest-dir") < 0)
+    fail("dirlink injection did not expire for mkdir");
+  unlink_quiet("/failtest-dir");
+  check_clean("dirlink on mkdir");
+
   if (memfree() < base)
     fail("memory leaked after the injected failures");
 
-  printf("failtest: OK (5 cases)\n");
+  printf("failtest: OK (9 cases)\n");
   exit(0);
 }

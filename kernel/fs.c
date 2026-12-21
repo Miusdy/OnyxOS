@@ -676,6 +676,8 @@ writei(struct inode *ip, int user_src, uint64 src, uint off, uint n)
   uint tot, m;
   struct buf *bp;
 
+  if (fail_hit("writei"))
+    return -1;
   if (off > ip->size || off + n < off)
     return -1;
   if (off + n > MAXFILE * BSIZE)
@@ -752,6 +754,9 @@ dirlink(struct inode *dp, char *name, uint inum)
   int off;
   struct dirent de;
   struct inode *ip;
+
+  if (fail_hit("dirlink"))
+    return -1;
 
   // Check that name is not present.
   if ((ip = dirlookup(dp, name, 0)) != 0) {

@@ -15,6 +15,8 @@
 static struct failpoint points[NFAIL] = {
   {"kalloc", 0, 0, 0, 0},
   {"copyout", 0, 0, 0, 0},
+  {"writei", 0, 0, 0, 0},
+  {"dirlink", 0, 0, 0, 0},
 };
 static struct spinlock fail_lock;
 static volatile int fail_active;

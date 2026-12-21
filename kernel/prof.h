@@ -18,6 +18,13 @@
 #define PROF_START 0
 #define PROF_STOP  1
 #define PROF_CLEAR 2
+// Set the sampling interval in microseconds (0 restores the default 100 ms
+// tick).  Valid values are PROF_MIN_US..PROF_MAX_US; the kernel programs an
+// earlier timer interrupt for the active interval and still advances ticks
+// and CPU accounting only once per 100 ms.
+#define PROF_RATE   3
+#define PROF_MIN_US 100
+#define PROF_MAX_US 100000
 
 #define PROF_KERNEL 0
 #define PROF_USER   1

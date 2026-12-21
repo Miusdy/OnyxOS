@@ -272,6 +272,8 @@ uint64 vmaheaplimit(struct proc *);
 // prof.c
 void            prof_init(void);
 void            prof_sample(uint64, int, int);
+uint64          prof_period(void);
+void            timer_rearm(void);
 int             profctl(int, int);
 int             profdump(uint64, int);
 

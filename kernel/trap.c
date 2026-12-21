@@ -172,10 +172,47 @@ kerneltrap()
   w_sstatus(sstatus);
 }
 
+// Next 100 ms tick deadline per hart, in `time' units.  The sampling
+// profiler can ask for an earlier timer interrupt, so a timer interrupt is
+// either a full tick (ticks, CPU accounting and yielding) or a sample-only
+// interrupt that just records a PC.
+static uint64 next_tick[NCPU];
+
+// Re-arm this hart's timer to the earlier of its next tick and the active
+// sampling interval.  Called when profiling starts, stops or changes rate.
 void
-clockintr()
+timer_rearm(void)
 {
-  if (cpuid() == 0) {
+  uint64 now = r_time();
+  uint64 next, period;
+  int hart = cpuid();
+
+  if (next_tick[hart] == 0)
+    next_tick[hart] = now + 1000000;
+  next = next_tick[hart];
+  period = prof_period();
+  if (period != 0 && now + period < next)
+    next = now + period;
+  w_stimecmp(next);
+}
+
+// Returns 2 for a full 100 ms tick (the caller yields), 1 for a sample-only
+// timer interrupt.
+int
+clockintr(void)
+{
+  uint64 now = r_time();
+  int hart = cpuid();
+  int full = 0;
+  uint64 next, period;
+  struct proc *p;
+
+  if (next_tick[hart] == 0 || now >= next_tick[hart]) {
+    next_tick[hart] = now + 1000000;
+    full = 1;
+  }
+
+  if (full && hart == 0) {
     acquire(&tickslock);
     ticks++;
     wakeup(&ticks);
@@ -193,23 +230,32 @@ clockintr()
   // deliberately do NOT take p->lock in the timer interrupt.
   //
   // sstatus.SPP records where the trap came from: 0 means user mode,
-  // 1 means supervisor mode.  That is the user/system time split.
-  struct proc *p = myproc();
+  // 1 means supervisor mode.  That is the user/system time split.  A
+  // sample-only interrupt records a PC but never charges CPU time, so a
+  // fine sampling interval cannot inflate u_ticks/k_ticks.
+  p = myproc();
   if (p) {
     uint64 sstatus = r_sstatus();
     int user = (sstatus & SSTATUS_SPP) == 0;
 
     prof_sample(r_sepc(), p->pid, user ? PROF_USER : PROF_KERNEL);
-    if (user)
-      __atomic_fetch_add(&p->u_ticks, 1, __ATOMIC_RELAXED);
-    else
-      __atomic_fetch_add(&p->k_ticks, 1, __ATOMIC_RELAXED);
+    if (full) {
+      if (user)
+        __atomic_fetch_add(&p->u_ticks, 1, __ATOMIC_RELAXED);
+      else
+        __atomic_fetch_add(&p->k_ticks, 1, __ATOMIC_RELAXED);
+    }
   }
 
-  // ask for the next timer interrupt. this also clears
-  // the interrupt request. 1000000 is about a tenth
+  // Ask for the next timer interrupt: the next 100 ms tick, or an earlier
+  // one if a finer sampling interval is active.  1000000 is about a tenth
   // of a second.
-  w_stimecmp(r_time() + 1000000);
+  next = next_tick[hart];
+  period = prof_period();
+  if (period != 0 && now + period < next)
+    next = now + period;
+  w_stimecmp(next);
+  return full ? 2 : 1;
 }
 
 // check if it's an external interrupt or software interrupt,
@@ -246,9 +292,9 @@ devintr()
 
     return 1;
   } else if (scause == 0x8000000000000005L) {
-    // timer interrupt.
-    clockintr();
-    return 2;
+    // timer interrupt.  A full tick returns 2 so the caller yields; a
+    // sample-only interrupt returns 1 and keeps running.
+    return clockintr();
   } else {
     return 0;
   }

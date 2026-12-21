@@ -13,10 +13,18 @@
 #include "defs.h"
 #include "prof.h"
 
+// The timer interrupt period is 1,000,000 time units (about 100 ms on
+// QEMU virt's 10 MHz timebase); one microsecond is 10 units.  The interval
+// is only a sampling period: ticks, u_ticks/k_ticks and yielding still
+// happen on the 100 ms boundary.
+#define TICK_TIME   1000000ULL
+#define TIME_PER_US 10ULL
+
 static struct prof_rec table[PROF_SLOTS];
 static uchar used[PROF_SLOTS];
 static struct spinlock lock;
 static int on;
+static uint64 interval = TICK_TIME;
 
 void
 prof_init(void)
@@ -63,19 +71,31 @@ prof_sample(uint64 pc, int pid, int mode)
   release(&lock);
 }
 
-// Enable, disable or clear the table.  Root only: sampling every process
-// would make one user's activity visible to another.
+// Sampling period in time units, or 0 while sampling is off.  Called from
+// the timer interrupt; with profiling off this is one relaxed load and a
+// branch, the same cost the default path paid before.
+uint64
+prof_period(void)
+{
+  if (!__atomic_load_n(&on, __ATOMIC_RELAXED))
+    return 0;
+  return __atomic_load_n(&interval, __ATOMIC_RELAXED);
+}
+
+// Enable, disable, clear or reconfigure the table.  Root only: sampling
+// every process would make one user's activity visible to another.
 //
-// The pid argument belongs to the documented protocol but is ignored:
-// filtering happens in user space.  Starting the sampler "for this child"
-// would race with the child already running, and the trace facility already
-// solves the same problem the same way.
+// The second argument is the target pid for the documented protocol (the
+// kernel ignores it for start/stop/clear; filtering happens in user space)
+// and the interval in microseconds for PROF_RATE.  Starting the sampler
+// "for this child" would race with the child already running, and the
+// trace facility already solves the same problem the same way.
 int
 profctl(int op, int pid)
 {
   struct proc *p = myproc();
+  int rearm = 0;
 
-  (void)pid;
   if (p == 0 || p->uid != 0)
     return -1;
 
@@ -83,19 +103,33 @@ profctl(int op, int pid)
   switch (op) {
   case PROF_START:
     __atomic_store_n(&on, 1, __ATOMIC_RELAXED);
+    rearm = 1;
     break;
   case PROF_STOP:
     __atomic_store_n(&on, 0, __ATOMIC_RELAXED);
+    rearm = 1;
     break;
   case PROF_CLEAR:
     memset(table, 0, sizeof(table));
     memset(used, 0, sizeof(used));
+    break;
+  case PROF_RATE:
+    if (pid == 0)
+      __atomic_store_n(&interval, TICK_TIME, __ATOMIC_RELAXED);
+    else if (pid < PROF_MIN_US || pid > PROF_MAX_US) {
+      release(&lock);
+      return -1;
+    } else
+      __atomic_store_n(&interval, (uint64)pid * TIME_PER_US, __ATOMIC_RELAXED);
+    rearm = 1;
     break;
   default:
     release(&lock);
     return -1;
   }
   release(&lock);
+  if (rearm)
+    timer_rearm();
   return 0;
 }
 

@@ -321,6 +321,18 @@ kmem_snapshot(uint64 *total, uint64 *nfree, uint64 *walk, uint64 *live)
   release(&kmem.lock);
 }
 
+// Copy the raw reference-count table for check()'s page-table audit.  The
+// table has one byte per physical page (NPAGE bytes); the caller supplies a
+// buffer of that size and gets a single-lock snapshot, so a page freed while
+// the caller walks page tables cannot change the count it is compared with.
+void
+kmem_ref_snapshot(uchar *out)
+{
+  acquire(&kmem.lock);
+  memmove(out, page_ref, NPAGE);
+  release(&kmem.lock);
+}
+
 // Report the allocator accounting to sysinfo().  All three values are O(1);
 // the O(N) walk in freemem_walk() stays the reference implementation that the
 // free-page count can be checked against.

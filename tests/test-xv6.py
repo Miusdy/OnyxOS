@@ -476,6 +476,10 @@ def main():
                         with QEMU(True) as q:
                             q.wait_shell()
                             run_guest(q, name, args.timeout)
+                            if name == "check":
+                                # A forked child keeps copy-on-write pages
+                                # shared while the parent scans (16.2).
+                                run_guest(q, "check --share", args.timeout)
                             # Optional: the same session that just ran the
                             # case ends with the invariant scan, which is
                             # where a leaked fd/VMA/page shows up.

@@ -86,6 +86,8 @@ void            kinit(void);
 uint64          freemem_walk(void);
 void            kalloc_stats(uint64*, uint64*, uint64*);
 void            kmem_snapshot(uint64*, uint64*, uint64*, uint64*);
+void            kmem_ref_snapshot(uchar*);
+extern pagetable_t kernel_pagetable;
 uint64          freemem(void);
 
 // log.c

@@ -58,6 +58,20 @@ static int inode_used, dir_count;
 static uint64 bitmap_blocks, bitmap_inodes;
 static uint64 kmem_nfree, kmem_walk, pages_live, pages_total, pages_kernel;
 
+// Page-table reference audit (16.2).  One counter per physical page:
+// ptagree counts every reference a page table holds to that page --
+// leaf mappings from user tables (except the shared trampoline page),
+// leaf mappings from the kernel table (except the identity direct map
+// and the trampoline), non-leaf pointers to page-table pages, and the
+// root table itself.  refsnap is the allocator's page_ref table taken
+// with one lock.  Both are static because a kernel stack page is too
+// small for them.
+#define CHECK_NPAGE ((PHYSTOP - KERNBASE) / PGSIZE)
+static uchar refsnap[CHECK_NPAGE];
+static ushort ptagree[CHECK_NPAGE];
+static uint64 pt_user_leaf, pt_kernel_leaf, pt_tables, pt_private;
+static int pt_mismatch;
+
 // Per-inode bookkeeping, indexed by inode number.  Only inodes below
 // sb.ninodes are used, which mkfs keeps at NINODES.
 static ushort dcount[NINODES];     // directory entries that name the inode
@@ -617,6 +631,157 @@ check_procs(void)
   release(&wait_lock);
 }
 
+// -- page-table reference audit (16.2) -----------------------------------
+
+static int
+pt_index(uint64 pa)
+{
+  if (pa < KERNBASE || pa >= PHYSTOP || (pa % PGSIZE) != 0)
+    return -1;
+  return (int)((pa - KERNBASE) / PGSIZE);
+}
+
+// Walk one page table and account for every valid entry.  user is 1 for a
+// process table and 0 for the kernel table, which decides which leaf
+// mappings are owned references:
+//
+//   - the trampoline page is mapped by every address space but is part of
+//     the kernel image and refcounted once, so it is not counted per map;
+//   - the kernel's identity map of [KERNBASE, PHYSTOP) is a view of RAM,
+//     not an ownership reference, and is skipped;
+//   - device mappings outside RAM (UART, PLIC, virtio) are not pages and
+//     are skipped for the kernel table.
+static void
+pt_scan(pagetable_t pt, int level, int user, uint64 base)
+{
+  uint64 stride = PGSIZE;
+  int i, l;
+
+  for (l = 0; l < level; l++)
+    stride *= 512;
+
+  for (i = 0; i < 512; i++) {
+    pte_t pte = pt[i];
+    uint64 pa, va;
+    int leaf, idx;
+
+    if ((pte & PTE_V) == 0)
+      continue;
+    pa = PTE2PA(pte);
+    va = base + (uint64)i * stride;
+    idx = pt_index(pa);
+    leaf = (pte & (PTE_R | PTE_W | PTE_X)) != 0;
+
+    if (idx < 0) {
+      if (user)
+        violation("user page table maps va %lx to pa %lx, outside RAM", va, pa);
+      continue;
+    }
+    if (level > 0 && !leaf) {
+      pt_tables++;
+      ptagree[idx]++;
+      pt_scan((pagetable_t)pa, level - 1, user, va);
+    } else if (leaf) {
+      if (va == TRAMPOLINE)
+        continue;
+      if (!user && va >= KERNBASE && va < PHYSTOP && va == pa)
+        continue;
+      if (user)
+        pt_user_leaf++;
+      else
+        pt_kernel_leaf++;
+      ptagree[idx]++;
+    } else {
+      violation("%s page table: va %lx has a non-leaf entry at level %d",
+                user ? "user" : "kernel", va, level);
+    }
+  }
+}
+
+// Compare the references page tables hold to every physical page with the
+// allocator's page_ref table.  The rules are deliberately asymmetric:
+//
+//   - a page referenced more times than its refcount is always a violation:
+//     unmapping it would free a page someone still maps;
+//   - a page with refcount > 1 is shared (only kref() raises a count), and
+//     every one of those references is a user mapping, so its page-table
+//     count must match exactly;
+//   - a page with refcount 1 and no page-table reference is a kernel-private
+//     allocation (pipe buffer, virtio queue, transient sys_exec/psinfo
+//     buffer), which this audit cannot enumerate and therefore allows;
+//   - pages below `end' are the kernel image: kinit() leaves each at one
+//     reference and the identity map and trampoline are skipped above, so
+//     no page table may point at them.
+//
+// This is still a best-effort snapshot: another hart can change a page
+// table between the walk and the snapshot, and a page table being modified
+// by a running process can be observed half-updated.
+static void
+check_pagetables(void)
+{
+  struct proc *p;
+  uint64 img_end = PGROUNDUP((uint64)end);
+  int i, idx;
+
+  memset(ptagree, 0, sizeof(ptagree));
+
+  if (kernel_pagetable == 0) {
+    violation("kernel_pagetable is null");
+  } else {
+    idx = pt_index((uint64)kernel_pagetable);
+    if (idx < 0)
+      violation("kernel_pagetable %p is outside RAM", (void *)kernel_pagetable);
+    else
+      ptagree[idx]++; // root table, referenced by satp rather than a PTE
+    pt_scan(kernel_pagetable, 2, 0, 0);
+  }
+
+  for (i = 0; i < NPROC; i++) {
+    p = &proc[i];
+    acquire(&p->lock);
+    if (p->state != UNUSED && p->pagetable != 0) {
+      idx = pt_index((uint64)p->pagetable);
+      if (idx < 0)
+        violation("process pid %d: pagetable %p is outside RAM", p->pid,
+                  (void *)p->pagetable);
+      else
+        ptagree[idx]++; // root table, referenced by satp rather than a PTE
+      pt_scan(p->pagetable, 2, 1, 0);
+    }
+    release(&p->lock);
+  }
+
+  kmem_ref_snapshot(refsnap);
+
+  for (i = 0; i < CHECK_NPAGE; i++) {
+    uint64 pa = KERNBASE + (uint64)i * PGSIZE;
+    uint r = refsnap[i];
+    uint a = ptagree[i];
+
+    if (pa < img_end) {
+      if (r != 1 || a != 0) {
+        pt_mismatch++;
+        violation("kernel image page %lx: refcount %u, page-table references "
+                  "%u",
+                  pa, r, a);
+      }
+      continue;
+    }
+    if (a > r) {
+      pt_mismatch++;
+      violation("page %lx: %u page-table references exceed refcount %u", pa, a,
+                r);
+    } else if (r > 1 && a != r) {
+      pt_mismatch++;
+      violation("page %lx: shared page refcount %u but %u page-table "
+                "references",
+                pa, r, a);
+    } else if (r == 1 && a == 0) {
+      pt_private++;
+    }
+  }
+}
+
 static int
 check_run(void)
 {
@@ -637,6 +802,8 @@ check_run(void)
   inode_used = dir_count = 0;
   bitmap_blocks = bitmap_inodes = 0;
   kmem_nfree = kmem_walk = pages_live = pages_total = pages_kernel = 0;
+  pt_user_leaf = pt_kernel_leaf = pt_tables = pt_private = 0;
+  pt_mismatch = 0;
 
   // Set before anything consults it so a corrupt superblock reports a
   // violation instead of wrapping the data-block range.
@@ -648,13 +815,17 @@ check_run(void)
   check_fs();
   check_kmem();
   check_log();
+  check_pagetables();
 
   rprintf("stats: proc_live=%d proc_zombie=%d vma=%d fd=%d inode_used=%d "
           "dirs=%d orphan=%d blocks_used=%lu inodes_used=%lu kmem_nfree=%lu "
-          "kmem_walk=%lu pages_live=%lu pages_kernel=%lu pages_total=%lu\n",
+          "kmem_walk=%lu pages_live=%lu pages_kernel=%lu pages_total=%lu "
+          "pt_user_leaf=%lu pt_kernel_leaf=%lu pt_tables=%lu pt_private=%lu "
+          "pt_mismatch=%d\n",
           proc_live, proc_zombie, vma_live, fd_open, inode_used, dir_count,
           orphans, bitmap_blocks, bitmap_inodes, kmem_nfree, kmem_walk,
-          pages_live, pages_kernel, pages_total);
+          pages_live, pages_kernel, pages_total, pt_user_leaf, pt_kernel_leaf,
+          pt_tables, pt_private, pt_mismatch);
   rprintf("violations=%d\n", viol);
   return viol;
 }
